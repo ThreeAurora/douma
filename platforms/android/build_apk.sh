@@ -33,16 +33,23 @@ cmake -S "$ROOT" -B "$BUILD_DIR/native" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a \
     -DANDROID_PLATFORM=android-26 \
+    -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=OFF \
     -DDOUMA_WINDOWS_ADAPTER=OFF \
     -DDOUMA_ANDROID_ADAPTER=ON
 cmake --build "$BUILD_DIR/native" --target douma_android --parallel
 
-SO_PATH="$BUILD_DIR/native/libdouma_android.so"
-if [[ ! -f "$SO_PATH" ]]; then
-    echo "Error: $SO_PATH was not produced" >&2
+SO_RAW="$BUILD_DIR/native/libdouma_android.so"
+if [[ ! -f "$SO_RAW" ]]; then
+    echo "Error: $SO_RAW was not produced" >&2
     exit 1
+fi
+SO_PATH="$BUILD_DIR/libdouma_android.so"
+cp "$SO_RAW" "$SO_PATH"
+STRIP_BIN="$(find "$NDK/toolchains/llvm/prebuilt" -maxdepth 3 -name llvm-strip 2>/dev/null | head -n 1 || true)"
+if [[ -n "$STRIP_BIN" && -x "$STRIP_BIN" ]]; then
+    "$STRIP_BIN" --strip-unneeded "$SO_PATH"
 fi
 
 echo "[2/6] Resolving compile-only Xposed API jar (api-82.jar)"
@@ -88,10 +95,10 @@ if "$BT/dexdump" "$BUILD_DIR/dex/classes.dex" 2>/dev/null | grep -q 'Class descr
     exit 1
 fi
 
-echo "[5/6] Packaging APK with uncompressed arm64-v8a libdouma_android.so"
+echo "[5/6] Packaging APK with uncompressed resources.arsc and arm64-v8a libdouma_android.so"
 cd "$BUILD_DIR/apk"
 unzip -o -q base.apk
-rm -f base.apk
+rm -f base.apk "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
 cp "$BUILD_DIR/dex/classes.dex" .
 mkdir -p assets lib/arm64-v8a
 cp "$ANDROID_DIR/assets/xposed_init" assets/
@@ -104,12 +111,15 @@ if [[ -n "${DOUMA_DATA_DIR:-}" && -f "$DOUMA_DATA_DIR/code_table.txt" ]]; then
 fi
 cp "$SO_PATH" lib/arm64-v8a/libdouma_android.so
 
-# Pack everything except .so compressed, then add .so stored (-0) for direct mmap loading.
-zip -r -q "$BUILD_DIR/unsigned.apk" . -x 'lib/*'
-zip -0 -q "$BUILD_DIR/unsigned.apk" lib/arm64-v8a/libdouma_android.so
+# Android 11+ (targetSdk >= 30) requires resources.arsc to be STORED (-0) and 4-byte aligned,
+# and .so must be STORED (-0) and page-aligned (16 KiB on Android 15+) for direct mmap loading.
+zip -r -q "$BUILD_DIR/unsigned.apk" . -x 'lib/*' 'resources.arsc'
+zip -0 -q "$BUILD_DIR/unsigned.apk" resources.arsc lib/arm64-v8a/libdouma_android.so
 
 echo "[6/6] Aligning and signing APK"
-"$BT/zipalign" -f -p 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
+if ! "$BT/zipalign" -f -P 16 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk" 2>/dev/null; then
+    "$BT/zipalign" -f -p 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
+fi
 
 # The tag-only signing step receives the release secrets separately.
 if [[ "${DOUMA_DEFER_SIGNING:-}" == 1 ]]; then

@@ -115,6 +115,7 @@ if(DOUMA_ANDROID_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
     if(ANDROID)
         add_library(douma_android SHARED platforms/android/douma_jni.cpp)
         target_link_libraries(douma_android PRIVATE douma::android log)
+        target_link_options(douma_android PRIVATE -Wl,-z,max-page-size=16384)
     endif()
 endif()
 

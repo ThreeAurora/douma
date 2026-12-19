@@ -1,12 +1,128 @@
 package com.douma.android;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
 /**
  * Java JNI wrapper for libdouma_android.so (Douma shared C++17 code table engine).
  * Designed for Xposed / LSPosed / NPatch integration with Doubao IME Android.
  */
 public final class DoumaCore implements AutoCloseable {
-    static {
-        System.loadLibrary("douma_android");
+    private static final String NATIVE_LIB_NAME = "douma_android";
+    private static final String NATIVE_LIB_ENTRY = "lib/arm64-v8a/libdouma_android.so";
+    private static volatile boolean nativeLoaded;
+
+    public static synchronized void ensureNativeLoaded() {
+        if (nativeLoaded) return;
+        System.loadLibrary(NATIVE_LIB_NAME);
+        nativeLoaded = true;
+    }
+
+    /**
+     * Load libdouma_android.so safely across LSPosed, NPatch (Local & Integrated), and standalone app.
+     * Avoids duplicate System.loadLibrary failures after direct APK/cache loading.
+     */
+    public static synchronized void loadNativeLibrary(String modulePath, String dataDir) {
+        if (nativeLoaded) return;
+
+        Throwable lastError = null;
+        try {
+            System.loadLibrary(NATIVE_LIB_NAME);
+            nativeLoaded = true;
+            return;
+        } catch (UnsatisfiedLinkError e) {
+            lastError = e;
+        }
+
+        if (modulePath != null && !modulePath.isEmpty()) {
+            try {
+                System.load(modulePath + "!/" + NATIVE_LIB_ENTRY);
+                nativeLoaded = true;
+                return;
+            } catch (UnsatisfiedLinkError e) {
+                lastError = e;
+            }
+        }
+
+        if (dataDir != null && !dataDir.isEmpty()) {
+            try {
+                File extracted = extractNativeLibrary(modulePath, dataDir);
+                if (extracted != null) {
+                    System.load(extracted.getAbsolutePath());
+                    nativeLoaded = true;
+                    return;
+                }
+            } catch (Throwable t) {
+                lastError = t;
+            }
+        }
+
+        UnsatisfiedLinkError err = new UnsatisfiedLinkError("Unable to load " + NATIVE_LIB_NAME);
+        if (lastError != null) err.initCause(lastError);
+        throw err;
+    }
+
+    private static File extractNativeLibrary(String modulePath, String dataDir) throws IOException {
+        File cacheDir = new File(new File(dataDir, "code_cache"), "douma-native");
+        if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) {
+            return null;
+        }
+
+        if (modulePath != null && !modulePath.isEmpty()) {
+            File apk = new File(modulePath);
+            if (apk.isFile()) {
+                try (ZipFile zip = new ZipFile(apk)) {
+                    ZipEntry entry = zip.getEntry(NATIVE_LIB_ENTRY);
+                    if (entry != null) {
+                        File target = new File(cacheDir, "libdouma_android_" + entry.getCrc() + ".so");
+                        if (target.isFile() && target.length() == entry.getSize()) {
+                            return target;
+                        }
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            return writeExecutableAtomic(in, target);
+                        }
+                    }
+                }
+            }
+        }
+
+        ClassLoader cl = DoumaCore.class.getClassLoader();
+        if (cl != null) {
+            try (InputStream in = cl.getResourceAsStream(NATIVE_LIB_ENTRY)) {
+                if (in != null) {
+                    File target = new File(cacheDir, "libdouma_android_res.so");
+                    return writeExecutableAtomic(in, target);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static File writeExecutableAtomic(InputStream in, File target) throws IOException {
+        File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.getFD().sync();
+        }
+        tmp.setReadable(true, true);
+        tmp.setExecutable(true, true);
+        if (!tmp.renameTo(target)) {
+            if (target.isFile()) {
+                tmp.delete();
+                return target;
+            }
+            tmp.delete();
+            throw new IOException("Failed to publish extracted native library: " + target);
+        }
+        return target;
     }
 
     public static final class Choice {
@@ -42,6 +158,7 @@ public final class DoumaCore implements AutoCloseable {
 
     public DoumaCore(String tableUtf8, String auxUtf8, String schemeIniUtf8,
                      int pageSize, boolean singleChar, long[] outReport) {
+        ensureNativeLoaded();
         this.pageSize = pageSize > 0 ? pageSize : 9;
         this.handle = nativeCreate(tableUtf8, auxUtf8, schemeIniUtf8,
                 this.pageSize, singleChar, outReport);

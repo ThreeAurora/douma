@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_android_integrated:
+        description: "Build NPatch-integrated Android APK (requires authorization for Doubao APK redistribution)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,6 +26,11 @@ env:
   JDE_DATA_COMMIT: "58a72a8"
   DOUBAO_VERSION: "1.2.0.15"
   DOUBAO_INSTALLER_URL: "https://lf-wave.doubaocdn.com/obj/doubao-ime/app/windows/DoubaoIME_Installer_1.2.0.15_release.exe"
+  DOUBAO_ANDROID_VERSION: "1.5.10"
+  DOUBAO_ANDROID_APK_URL: "https://lf-wave.doubaocdn.com/obj/doubao-ime/app/android/doubaoime_v1.5.10_100510012_official_arm64_release.apk"
+  NPATCH_VERSION: "v1.1.0"
+  NPATCH_JAR_URL: "https://github.com/7723mod/NPatch/releases/download/v1.1.0/jar-v1.1.0-857-release.jar"
+  NPATCH_JAR_SHA256: "903f5899f710fe920d2a48035f91d0b2a1f86eee86fcff53618ea9f9bd0b6a3d"
 
 jobs:
   windows:
@@ -134,8 +144,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test Android version metadata
-        run: python3 -m unittest discover -s tests -p test_android_manifest.py
+      - name: Test Android release scripts
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
 
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -163,9 +173,95 @@ jobs:
           DOUMA_ANDROID_KEY_ALIAS: ${{ vars.DOUMA_ANDROID_KEY_ALIAS }}
         run: bash tools/sign_android_release.sh build/android-apk/aligned.apk dist/android-arm64/Douma-android-arm64.apk
 
+      - name: Verify Android module APK structure & alignment
+        run: |
+          python3 tools/verify_android_apk.py --mode module \
+            --require-data --require-16k --require-signed \
+            dist/android-arm64/Douma-android-arm64.apk
+
+      - name: Cache official Doubao Android APK & NPatch CLI
+        if: vars.DOUMA_ENABLE_ANDROID_INTEGRATED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.build_android_integrated == true)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/doubao-android
+          key: doubao-android-${{ env.DOUBAO_ANDROID_VERSION }}-npatch-${{ env.NPATCH_VERSION }}
+
+      - name: Download official Doubao Android ${{ env.DOUBAO_ANDROID_VERSION }} APK & NPatch CLI
+        if: vars.DOUMA_ENABLE_ANDROID_INTEGRATED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.build_android_integrated == true)
+        run: |
+          mkdir -p "${{ runner.temp }}/doubao-android"
+          base_apk="${{ runner.temp }}/doubao-android/doubaoime_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+          if [[ ! -f "$base_apk" ]]; then
+            expected=$(curl -fsSLI --retry 3 --connect-timeout 30 "$DOUBAO_ANDROID_APK_URL" \
+              | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}')
+            for attempt in $(seq 1 15); do
+              if curl --fail --location --show-error --connect-timeout 30 \
+                  --speed-time 60 --speed-limit 5000 \
+                  -C - --output "$base_apk" "$DOUBAO_ANDROID_APK_URL"; then
+                echo "download attempt $attempt finished"
+              else
+                echo "download attempt $attempt interrupted; resuming"
+              fi
+              size=$(stat -c %s "$base_apk" 2>/dev/null || echo 0)
+              if [[ "$expected" -le 0 || "$size" -eq "$expected" ]]; then
+                break
+              fi
+              sleep 5
+            done
+            size=$(stat -c %s "$base_apk" 2>/dev/null || echo 0)
+            if [[ "$size" -le 0 || ( "$expected" -gt 0 && "$size" -ne "$expected" ) ]]; then
+              echo "Error: incomplete Doubao Android APK download ($size of ${expected:-unknown} bytes)" >&2
+              exit 1
+            fi
+          fi
+          npatch_jar="${{ runner.temp }}/doubao-android/npatch-${NPATCH_VERSION}.jar"
+          if [[ ! -f "$npatch_jar" ]]; then
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$npatch_jar" "$NPATCH_JAR_URL"
+          fi
+          printf '%s  %s\n' "$NPATCH_JAR_SHA256" "$npatch_jar" | sha256sum --check
+
+      - name: Build NPatch-integrated Android APK
+        if: vars.DOUMA_ENABLE_ANDROID_INTEGRATED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.build_android_integrated == true)
+        env:
+          DOUMA_DEFER_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+          DOUMA_NPATCH_SIGBYPASS_LEVEL: ${{ vars.DOUMA_NPATCH_SIGBYPASS_LEVEL || '1' }}
+        run: |
+          out_apk="build/android-integrated/DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+          if [[ "$DOUMA_DEFER_SIGNING" != "1" ]]; then
+            out_apk="dist/android-arm64/DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+          fi
+          bash tools/build_android_integrated.sh \
+            --base "${{ runner.temp }}/doubao-android/doubaoime_${DOUBAO_ANDROID_VERSION}_arm64.apk" \
+            --module dist/android-arm64/Douma-android-arm64.apk \
+            --npatch-jar "${{ runner.temp }}/doubao-android/npatch-${NPATCH_VERSION}.jar" \
+            --require-data --require-16k \
+            --output "$out_apk"
+
+      - name: Sign and verify integrated Android release APK
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.DOUMA_ENABLE_ANDROID_INTEGRATED == 'true'
+        env:
+          DOUMA_ANDROID_KEYSTORE_BASE64: ${{ secrets.DOUMA_ANDROID_KEYSTORE_BASE64 }}
+          DOUMA_ANDROID_KS_PASS: ${{ secrets.DOUMA_ANDROID_KS_PASS }}
+          DOUMA_ANDROID_KEY_PASS: ${{ secrets.DOUMA_ANDROID_KEY_PASS }}
+          DOUMA_ANDROID_KEY_ALIAS: ${{ vars.DOUMA_ANDROID_KEY_ALIAS }}
+        run: |
+          bash tools/sign_android_release.sh \
+            "build/android-integrated/DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk" \
+            "dist/android-arm64/DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+          python3 tools/verify_android_apk.py --mode integrated \
+            --require-data --require-16k --require-signed \
+            "dist/android-arm64/DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+
       - name: Generate SHA256SUMS
         working-directory: dist/android-arm64
-        run: sha256sum Douma-android-arm64.apk libdouma_android.so > SHA256SUMS.txt
+        run: |
+          files=(Douma-android-arm64.apk libdouma_android.so)
+          integrated="DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+          if [[ -f "$integrated" ]]; then
+            files+=("$integrated")
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt
 
       - name: Upload Android ARM64 artifact
         uses: actions/upload-artifact@v4
@@ -210,6 +306,11 @@ jobs:
             Douma-android-arm64.apk
             libdouma_android.so
           )
+          integrated_apk="DoubaoIME_Douma_${DOUBAO_ANDROID_VERSION}_arm64.apk"
+          if [[ -f "android/$integrated_apk" ]]; then
+            mv "android/$integrated_apk" .
+            assets+=("$integrated_apk")
+          fi
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           assets+=(SHA256SUMS.txt)
           flags=()

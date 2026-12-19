@@ -50,8 +50,8 @@
 | 3 查询性能 | 完成 | 一至三码前三项缓存，每张非空表约 428.4 KiB。历史完整码表对比 1,043,544 组底层查询一致。见[基准报告](../benchmarks/README.md) |
 | 4 共享会话和候选 | 核心已实现 | 请求过期、翻页、选词、同文下标、辅助码和导入均有测试。宿主行为仍需实测 |
 | 5 Windows | 实机跑通 | 单文件托盘版 `Douma.exe`（内嵌 `douma_service_hook.dll`、简单鹤码表/辅助码表、UAC 清单）已针对 1.2.0.15 实机通过 `aniw`/`ofyu`/`uiui`/`uiuic`/`xo` 验收，支持全拼简句模式、中英文/鼠标防残留、单字模式和开机自启 |
-| 6 Android | CI 打包就绪 | 已实现 `platforms/android` 适配器、`douma_jni.cpp`、`DoumaCore.java`、`DoumaXposedEntry.java`（对接 1.5.10 `KeyboardJni` 候选/点选/空格/`DoCommit` 与 `InputConnectionWrapper.commitText`，内置简单鹤码表回退）、`build_apk.sh` 与 `android_adapter_tests`（5/5 CTest 通过）。推到 GitHub 后由 `.github/workflows/release.yml` 自动产出 `Douma-android-arm64.apk` |
-| 7 方案管理及发布 | 待做 | 设置、安装卸载、版本兼容和发布授权仍需处理 |
+| 6 Android | 发行加固完成，待真机验收 | 已修复 `resources.arsc` 压缩（Android 11+）与 16 KiB 页对齐（Android 15+）、加固 `DoumaCore`/`DoumaXposedEntry`（三级 `.so` 加载、模式过滤、元数据数组修复、外部目录与 `config.properties` 热重载）、新增 `DoumaStatusActivity` 自检页与 `tools/verify_android_apk.py`，并提供 `tools/build_android_integrated.sh` 与受控门控的 CI 整合版流水线。详见 [Android 发行说明](ANDROID_RELEASE.md) |
+| 7 方案管理及发布 | 待配置密钥并首发验收 | 双端标签发布、固定签名、统一校验和均已就绪，待配置 GitHub Secrets、确认整合版授权开关与真机验收 |
 
 交接前在 WSL2 重新构建并运行四组 CTest，全部通过。曾交叉编译 Windows x64 库、测试程序和 DoumaPreview。Windows 上的候选接口实测使用临时 Windows Forms 输入框。预览程序的自动化因焦点失败，尚未验证 Ctrl 加数字能在真机写入。不要把交叉编译成功计为 Windows 测试通过。
 

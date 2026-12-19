@@ -10,11 +10,11 @@
 
 | | Windows | Android |
 |---|---|---|
-| 宿主 | `Douma.exe` 单文件托盘（内嵌 hook DLL、码表资源、UAC 清单）；另有控制台版 `DoumaHost.exe` | Xposed / LSPosed / NPatch 模块 `Douma-android-arm64.apk`（`libdouma_android.so` + Java 层） |
+| 宿主 | `Douma.exe` 单文件托盘（内嵌 hook DLL、码表资源、UAC 清单）；另有控制台版 `DoumaHost.exe` | 独立 Xposed / LSPosed / NPatch 模块 `Douma-android-arm64.apk`（含 `libdouma_android.so`、内置简单鹤码表与状态自检页）；另提供基于 NPatch CLI 的整合版构建脚本与受控 CI 流水线 |
 | 适配版本 | 豆包输入法 **1.2.0.15**（PE `timestamp 0x6b24ed48`、`SizeOfImage 0x027b8000` 精确匹配，不匹配时安全跳过） | 豆包输入法 **1.5.10** 的 `KeyboardJni` / `InputConnectionWrapper` 布局 |
 | 挂接方式 | 把 `douma_service_hook.dll` 注入 `ImeService.exe`，在 `Engine::UpdateResult` 返回前向 `ranked_result` 插入码表候选 | Hook `KeyboardJni.notifyCandidateBarSnapshot`（改写候选数组及按下标对应的元数据数组）、`onCandidateBarItemButtonUp`、`onFunctionKeyUp`、`DoCommit`、`InputConnectionWrapper.commitText` |
 | 交互 | 托盘菜单：启用/暂停、仅挂接单字、全拼简句模式、开机自启（计划任务）、重新加载码表、打开码表目录、退出（安全卸载） | 点击候选 / 空格 / 提交时把显示槽位映射回原生下标，或把自定义文字替换进 `DoCommit` / `commitText` |
-| 词库 | `%LOCALAPPDATA%\Douma\data\` 下 `code_table.txt`、`aux1.tsv`、`scheme.ini`（已存在则不覆盖，可手改） | `/data/data/com.bytedance.android.doubaoime/files/douma/` 同名文件；没有则回退 APK 内的 `assets/douma/` |
+| 词库 | `%LOCALAPPDATA%\Douma\data\` 下 `code_table.txt`、`aux1.tsv`、`scheme.ini`（已存在则不覆盖，可手改） | 优先 `/data/data/com.bytedance.android.doubaoime/files/douma/`，其次免 Root 目录 `Android/data/com.bytedance.android.doubaoime/files/douma/`（支持 `code_table.txt`、`aux1.tsv`、`scheme.ini`、`config.properties` 自动热重载）；均无则回退 APK 内置 `assets/douma/` |
 
 ## 共享核心（`douma::core`，C++17 静态库）
 
@@ -43,10 +43,10 @@ std::vector<Choice> example() {
 
 - `src/core/`、`src/common/` —— 跨平台核心（不依赖平台 API）
 - `platforms/windows/` —— Windows 适配库；`host/` 是托盘、运行时、服务端 hook 与 `doubao_profile.h`（1.2.0.15 档案）；`preview.cpp` 是 DoumaPreview
-- `platforms/android/` —— Android 适配库、`douma_jni.cpp`、`java/com/douma/android/`（`DoumaCore`、`DoumaXposedEntry`）、`build_apk.sh`
-- `tools/` —— `tsf_probe.cpp`（TSF 候选探针）、`embed_installer.py`（把 `Douma.exe` 嵌进官方安装器）、`re/`（只读 PE 分析脚本）、`replay_windows.cpp`、`verify_win_exe.py` 等
-- `tests/` —— core / engine / session / windows adapter / android adapter 五组 CTest
-- `docs/` —— `HANDOFF.md`（开发交接与路线评估）、`official.md`（官方包实测）、`re-1.2.0.15.md`（1.2.0.15 逆向记录）、`migration.md`（双端迁移）
+- `platforms/android/` —— Android 适配库、`douma_jni.cpp`、`java/com/douma/android/`（`DoumaCore`、`DoumaXposedEntry`、`DoumaStatusActivity`）、`build_apk.sh`
+- `tools/` —— `tsf_probe.cpp`（TSF 候选探针）、`embed_installer.py`（把 `Douma.exe` 嵌进官方安装器）、`android_manifest.py` / `sign_android_release.sh` / `verify_android_apk.py` / `build_android_integrated.sh`（Android 版本、签名、校验与整合打包）、`re/`（只读 PE 分析脚本）、`replay_windows.cpp`、`verify_win_exe.py` 等
+- `tests/` —— core / engine / session / windows adapter / android adapter 五组 CTest，以及 Android 发行脚本单测（`test_android_manifest.py`、`test_verify_android_apk.py`）
+- `docs/` —— `HANDOFF.md`（总交接与路线评估）、`ANDROID_RELEASE.md`（Android 发行方案评估、配置保留与验收清单）、`official.md`（官方包实测）、`re-1.2.0.15.md`（1.2.0.15 逆向记录）、`migration.md`（双端迁移）
 - `.github/workflows/` —— `core.yml`（Linux/Windows 测试 + Android 编译检查）、`release.yml`（推送 tag 时产出 Windows/Android 产物并发布 Release）
 
 ## 构建
@@ -60,25 +60,30 @@ ctest --test-dir build/host -C Release --output-on-failure
 ```
 
 - **Windows 单文件 `Douma.exe`**：需要有 `DOUMA_EMBED_DATA_DIR` 指向含 `code_table.txt`、`aux1.tsv` 的目录（例如 `-DDOUMA_EMBED_DATA_DIR=$PWD/build/win/data`）。CI 的 `release.yml` 会在构建前从上游 `doubao-jde-hook` 的固定提交拉取简单鹤码表。Linux/WSL 下可用 `cmake/zig/windows-x64.cmake` 交叉编译。
-- **Android APK**：`platforms/android/build_apk.sh`，需要 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`javac`、ninja，产物是 `Douma-android-arm64.apk`。
+- **Android 独立模块 APK**：`platforms/android/build_apk.sh`，需要 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`javac`、ninja，产物是 `Douma-android-arm64.apk`（支持 Android 11+ 未压缩 `resources.arsc` 与 Android 15+ 16 KiB 页对齐）和 `libdouma_android.so`，可用 `python3 tools/verify_android_apk.py --mode module` 校验。
+- **Android 免 Root 整合版 APK（可选）**：`tools/build_android_integrated.sh`，基于 NPatch CLI `--embed` 将 `Douma-android-arm64.apk` 嵌入官方豆包 `1.5.10` ARM64 APK；详见 `docs/ANDROID_RELEASE.md`。
 - 宿主工程也可 `add_subdirectory` 后 `target_link_libraries(host PRIVATE douma::core)`。
 
 ## 发布与升级
 
-Android 的 `Douma-android-arm64.apk` 是豆码模块，已包含引擎和默认码表，无需另装 `.so`。它依赖兼容的模块环境和豆包输入法，不能单独作为输入法使用。普通分支、PR 和手动构建使用测试签名，无法保证覆盖安装到正式版或其他测试版。
+Android 默认发布独立模块 `Douma-android-arm64.apk`（已包含共享 C++ 引擎、状态自检页和默认简单鹤码表，无需另装 `.so`）及 `libdouma_android.so`。它依赖兼容的模块环境（LSPosed 或 NPatch）和豆包输入法 `1.5.10`，不能单独作为输入法使用。普通分支、PR 和手动构建使用测试签名，无法覆盖安装到正式版或其他测试版。
+
+针对免 Root 普通用户的单包整合方案（通过 NPatch CLI 内嵌模块至豆包 `1.5.10` 生成 `DoubaoIME_Douma_1.5.10_arm64.apk`）已接入 `tools/build_android_integrated.sh` 与 `.github/workflows/release.yml`，但出于豆包官方 APK 再分发授权及 NPatch GPL-3.0 合规前提，**CI 默认关闭**，仅在仓库显式配置 `DOUMA_ENABLE_ANDROID_INTEGRATED=true`（或手动触发 `workflow_dispatch` 试跑）时构建。详细评估、升级卸载与配置保留机制见 [docs/ANDROID_RELEASE.md](docs/ANDROID_RELEASE.md)。
 
 发布前在 GitHub Actions 配置以下仓库设置，妥善备份原始签名文件和密码，不要提交到 Git。
 
 | 设置 | 用途 |
 |---|---|
-| Secret `DOUMA_ANDROID_KEYSTORE_BASE64` | 固定发布密钥库的 Base64 内容，已有发布版本应沿用原密钥 |
+| Secret `DOUMA_ANDROID_KEYSTORE_BASE64` | 固定发布密钥库的 Base64 内容，已有发布版本应沿用原密钥（独立模块与整合版共用） |
 | Secret `DOUMA_ANDROID_KS_PASS` | 密钥库密码 |
 | Secret `DOUMA_ANDROID_KEY_PASS` | 可选，私钥密码默认与密钥库密码相同 |
 | Variable `DOUMA_ANDROID_KEY_ALIAS` | 可选，别名默认为 `douma` |
+| Variable `DOUMA_ENABLE_ANDROID_INTEGRATED` | 可选，设为 `true` 才在 CI 与 Release 中构建并发布整合版 APK（须先确认授权与合规） |
+| Variable `DOUMA_NPATCH_SIGBYPASS_LEVEL` | 可选，整合版 NPatch 签名绕过等级（`0`–`4`，默认 `1`） |
 
 仅推送版本标签会执行正式签名和发布。建议限制发布标签的创建权限。标签如 `v0.1.0` 或 `v0.1.0-beta.1`，带后缀的新版本标为预发布。Android 的 versionName 去掉标签前缀 v，versionCode 使用此工作流运行序号加 1，重跑保留原值。若重建工作流导致序号重置，发布前需确保版本号仍高于已发布版本。缺少签名配置将中止发布。
 
-Release 附件中的 `SHA256SUMS.txt` 覆盖两个平台的四个发布文件。下载全部附件后可运行 `sha256sum -c SHA256SUMS.txt` 校验。
+Release 附件中的 `SHA256SUMS.txt` 覆盖两个平台的全部发布文件（默认 4 个；启用 Android 整合版时自动包含 `DoubaoIME_Douma_1.5.10_arm64.apk` 共 5 个）。下载全部附件后可运行 `sha256sum -c SHA256SUMS.txt` 校验。
 
 ## 进度
 
@@ -86,8 +91,8 @@ Release 附件中的 `SHA256SUMS.txt` 覆盖两个平台的四个发布文件。
 |---|---|
 | 核心引擎 / 会话 / 适配层 | 完成，五组 CTest 全绿（含 ASan/UBSan） |
 | Windows 挂接 | 针对 1.2.0.15 实机通过 `aniw` / `ofyu` / `uiui` / `uiuic` / `xo` 验收 |
-| Android 模块 | 对接 1.5.10，CI 打包 `Douma-android-arm64.apk` |
-| 方案管理 / 正式安装卸载 / 发布 | 已配置标签发布流程，待配置正式签名并验证首发，方案管理与安装卸载待完善 |
+| Android 模块与发行 | 对接 1.5.10，修复 Android 11+ `resources.arsc` 压缩与 15+ 16 KiB 页对齐、加固 Hook 与三级 `.so` 加载、新增状态自检页与 `verify_android_apk.py`，并接入受控门控的 NPatch 整合版流水线（见 `docs/ANDROID_RELEASE.md`） |
+| 方案管理 / 正式签名发布 | 已配置标签发布与校验流程，待配置正式签名密钥、确认整合版授权开关并完成真机首签验收 |
 
 ## 已知限制
 
