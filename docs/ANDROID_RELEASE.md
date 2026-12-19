@@ -42,14 +42,19 @@
 4. **修复 `DoumaCore` 重复加载崩溃并增强跨框架加载**
    - 原 `DoumaCore` 在 `static` 代码块中无条件调用 `System.loadLibrary("douma_android")`，即使 `DoumaXposedEntry` 已通过 `System.load(modulePath + "!/...")` 加载成功，构造 `DoumaCore` 时仍可能触发 `UnsatisfiedLinkError`。
    - 现统一由 `DoumaCore.loadNativeLibrary(modulePath, dataDir)` 按「`System.loadLibrary` → `APK!/lib/...` 直接映射 → 解压至宿主 `code_cache/douma-native/`」三级回退并标记已加载；内置码表同步增加 `ClassLoader.getResourceAsStream` 回退，全面兼容 LSPosed、NPatch 本地模式与 NPatch 内嵌整合模式。
-5. **加固豆包 1.5.10 Hook 稳定性**
-   - 增加 `ARG_MODE` 过滤，跳过英文 26 键（`2`）、手写（`4`）与笔画（`5`），避免干扰非目标输入法面板。
-   - 修复 `args[ARG_OFFSETS]` 数组长度为 `count + 1`（原为 `count`，存在越界风险）。
-   - 为豆码自定义候选借用普通词 `type` 种子（优先 `1`）并保持有效显示位次 ID，避免部分机型单击候选误弹「固定首位」。
-   - `DoCommit` 同步改写 `args[0]` 与 5 参重载的 `originText`（`args[3]`），防止带偏豆包自学习。
-   - `onFunctionKeyUp` 兼容 `0x03` 与 `0x21` 空格事件，并在 `isAsrInput` 为真时让位语音输入。
-6. **新增零依赖模块状态与自检页（`DoumaStatusActivity`）**
-   - 独立模块安装后可直接打开（支持系统桌面图标及 LSPosed / NPatch 模块设置入口），实时展示模块版本、加载 `libdouma_android.so` 并运行内置码表 `aniw` 自检、检测本机豆包输入法版本是否匹配 `1.5.10`（已配置 `<queries>` 适配 Android 11+ 包可见性），并给出清晰配置路径说明。
+5. **加固豆包 1.5.8–1.5.10 Hook 稳定性与全提交链路**
+   - 增加 `ARG_MODE` 过滤，对拼音 26 键（`0`）、拼音九键（`1`）、双拼（`3`）、五笔（`6`）启用码表混排，跳过英文 26 键（`2`）、手写（`4`）与笔画（`5`），同时保留显示快照供 2/3 覆盖键在纯豆包与英文模式下使用。
+   - 补齐 1.5.8+ 主上屏路径 `KeyboardJni.executeCommit` 与空格路径 `commitForSpace` / `commitForSpaceDoubleClick` / `DoFunctionKey`；同步改写 `DoCommit`/`executeCommit` 的 `originText`（`args[3]`），防止带偏豆包自学习。
+   - 为快打场景加入 `setComposingText` 100ms 新鲜度保护与 `isAsrInput` 滞留校验，避免快照滞后或语音结束后的误替换；支持标点自动上屏首选对齐，并保护键盘右下角回车提交原始字母。
+   - 普通候选点击（`kind == 0`）改为页 0 `Down + Up` 安全重放（带 11/12 参兼容与 `executeCommit` 模板兜底），规避 1.5.10 注入格或分页格落入预编辑/点不动的问题；加入长句**分段选词态**检测，避免长句尾段错位。
+   - 补齐 `ImeService` 生命周期、`updateComposition("", "")`、切键盘/板式变更、上滑清空与更多候选面板等状态清理 Hook，杜绝残留。
+   - 修复 `args[ARG_OFFSETS]` 数组长度为 `count + 1`，并为自定义候选借用普通词 `type` 种子（优先 `1`）及有效显示位次 ID。
+6. **新增触屏快捷候选覆盖键「2 / 3」（`DoumaOverlayController`）与豆包「关于」页开关卡片（`DoumaAboutUi`）**
+   - 默认关闭；在豆包输入法 **设置 → 关于**（跨 `:Setting` 与主进程）即可开启并切换 **左2右3 / 左3右2** 布局，偏好独立存于 `files/douma/android_ui.properties`（与未来跨端词库/方案配置解耦）。
+   - 覆盖键适配豆包 26 键三种底排布局与拼音九键、支持键盘高度线性缩放、跟随深浅色皮肤与齐黑字体，复用 `KeyboardJni.PlayKeyClick` 声音与震动反馈；在切换键盘、展开更多候选、打开 `ToolboxKeyboardView` 工具箱或提交后自动隐藏。
+7. **新增 Android 专属兼容优化（`DoumaCompatHooks`）与状态自检页（`DoumaStatusActivity`）**
+   - 默认开启 MIUI / HyperOS `TypefaceHelper` 回退字体缓存，消除部分机型键盘滑动与打字掉帧；提供可选的「短信验证码登录兜底」开关（默认关闭，便于 NPatch 重签名整合版绕过一键登录签名校验）。
+   - 独立模块状态自检页支持桌面图标及 LSPosed / NPatch 设置入口，实时展示模块版本、加载 `libdouma_android.so` 运行 `aniw` 自检，并检测本机豆包输入法版本。
 
 ---
 
@@ -143,7 +148,8 @@ base64 -w 0 douma-release.jks
    - [ ] Android 15/16 设备确认加载 `libdouma_android.so` 无 16 KiB 页对齐告警或崩溃。
 2. **LSPosed（Root）模式验收**
    - [ ] LSPosed 启用模块并勾选 `com.bytedance.android.doubaoime`，重启豆包输入法。
-   - [ ] 切换到小鹤双拼，依次测试：`aniw`（原生第 1、`案` 第 2、① 消失）、`ofyu`（① 保留首位）、`uiui` → `uiuic` → 退格（五码辅码筛选与退格恢复）、`xo`（两码飞键）、点击候选/空格上屏与显示一致。
+   - [ ] 切换到小鹤双拼，依次测试：`aniw`（原生第 1、`案` 第 2、① 消失）、`ofyu`（① 保留首位，后排 ⑥–⑩ 点击正常上屏）、`uiui` → `uiuic` → 退格（五码辅码筛选与退格恢复）、`xo`（两码飞键）、点击候选/空格/标点上屏与显示一致、长句分段选词尾段不错位。
+   - [ ] 打开豆包「设置 → 关于」，验证出现「快捷候选键 2 / 3」与「豆码 Android 兼容优化」卡片；开启 2/3 覆盖键并切换「左2右3 / 左3右2」，在 26 键、双拼、九键、英文 26 键下测试点选第 2 / 第 3 候选，并在展开更多候选、打开工具箱菜单、切手写/符号/数字键盘时确认自动隐藏。
    - [ ] 切换至英文 26 键、手写、笔画及语音输入，确认原生行为不受干扰。
 3. **NPatch 整合版（免 Root）验收**
    - [ ] 卸载官方签名豆包后安装 `DoubaoIME_Douma_1.5.10_arm64.apk`，确认可正常启动、系统启用为输入法、打字、云联想与上述用例均正常；若发生闪退或签名校验拦截，测试将 `DOUMA_NPATCH_SIGBYPASS_LEVEL` 调整为 `2` 后复测。

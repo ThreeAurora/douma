@@ -107,7 +107,10 @@ public final class DoumaStatusActivity extends Activity {
         sb.append("3. 免 Root 用户：使用 NPatch 将本模块内嵌到豆包输入法 ")
                 .append(TESTED_DOUBAO_VERSION)
                 .append("，或安装同签名的整合版 APK。\n");
-        sb.append("4. 自定义码表与配置（升级保留）：\n");
+        sb.append("4. Android 专属设置入口：打开豆包输入法「设置 → 关于」即可配置：\n");
+        sb.append("   • 快捷候选覆盖键 2 / 3（默认关闭，支持左2右3 / 左3右2、26键/双拼/九键/英文/五笔）\n");
+        sb.append("   • Android 兼容优化（MIUI 字体回退缓存、重签名版短信验证码登录兜底）\n");
+        sb.append("5. 自定义码表与配置（升级保留）：\n");
         sb.append("   可放置 code_table.txt / aux1.tsv / scheme.ini / config.properties 至：\n");
         sb.append("   • 私有目录：/data/data/").append(TARGET_PKG).append("/files/douma/\n");
         sb.append("   • 外部目录：Android/data/").append(TARGET_PKG).append("/files/douma/\n");
