@@ -74,10 +74,10 @@ Android 默认发布独立模块 `Douma-android-arm64.apk`（已包含共享 C++
 
 | 设置 | 用途 |
 |---|---|
-| Secret `DOUMA_ANDROID_KEYSTORE_BASE64` | 固定发布密钥库的 Base64 内容，已有发布版本应沿用原密钥（独立模块与整合版共用） |
-| Secret `DOUMA_ANDROID_KS_PASS` | 密钥库密码 |
-| Secret `DOUMA_ANDROID_KEY_PASS` | 可选，私钥密码默认与密钥库密码相同 |
-| Variable `DOUMA_ANDROID_KEY_ALIAS` | 可选，别名默认为 `douma` |
+| Secret `DOUMA_MODULE_KEYSTORE_BASE64` | 独立模块专用发布密钥库的 Base64 内容，已有发布版本应沿用原密钥 |
+| Secret `DOUMA_MODULE_KS_PASS` | 密钥库密码 |
+| Secret `DOUMA_MODULE_KEY_PASS` | 可选，私钥密码默认与密钥库密码相同 |
+| Variable `DOUMA_MODULE_KEY_ALIAS` | 可选，别名默认为 `douma` |
 | Variable `DOUMA_ENABLE_ANDROID_INTEGRATED` | 可选，设为 `true` 才在 CI 与 Release 中构建并发布整合版 APK（须先确认授权与合规） |
 | Variable `DOUMA_NPATCH_SIGBYPASS_LEVEL` | 可选，整合版 NPatch 签名绕过等级（`0`–`4`，默认 `1`） |
 
@@ -92,7 +92,7 @@ Release 附件中的 `SHA256SUMS.txt` 覆盖两个平台的全部发布文件（
 | 核心引擎 / 会话 / 适配层 | 完成，五组 CTest 全绿（含 ASan/UBSan） |
 | Windows 挂接 | 针对 1.2.0.15 实机通过 `aniw` / `ofyu` / `uiui` / `uiuic` / `xo` 验收 |
 | Android 模块与发行 | 对接 1.5.10，修复 Android 11+ `resources.arsc` 压缩与 15+ 16 KiB 页对齐、加固 Hook 与三级 `.so` 加载、新增状态自检页与 `verify_android_apk.py`，并接入受控门控的 NPatch 整合版流水线（见 `docs/ANDROID_RELEASE.md`） |
-| 方案管理 / 正式签名发布 | 已配置标签发布与校验流程，待配置正式签名密钥、确认整合版授权开关并完成真机首签验收 |
+| 方案管理 / 正式签名发布 | 已配置标签发布与校验流程，独立模块签名需在首发时验证，待完成真机首签验收 |
 
 ## 已知限制
 

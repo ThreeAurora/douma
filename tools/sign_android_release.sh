@@ -15,4 +15,12 @@ unset DOUMA_ANDROID_KEYSTORE_BASE64
 "$signer" sign --ks "$key" --ks-key-alias "${DOUMA_ANDROID_KEY_ALIAS:-douma}" \
     --ks-pass env:DOUMA_ANDROID_KS_PASS --key-pass env:DOUMA_ANDROID_KEY_PASS \
     --out "$2" "$1"
-"$signer" verify --print-certs "$2"
+report=$("$signer" verify --print-certs "$2")
+printf '%s\n' "$report"
+if [[ -n "${DOUMA_EXPECTED_CERT_SHA256:-}" ]]; then
+    actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$report")
+    if [[ "${actual,,}" != "${DOUMA_EXPECTED_CERT_SHA256,,}" ]]; then
+        echo "Unexpected Android release certificate" >&2
+        exit 1
+    fi
+fi

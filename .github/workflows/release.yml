@@ -167,10 +167,11 @@ jobs:
       - name: Sign and verify Android release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
-          DOUMA_ANDROID_KEYSTORE_BASE64: ${{ secrets.DOUMA_ANDROID_KEYSTORE_BASE64 }}
-          DOUMA_ANDROID_KS_PASS: ${{ secrets.DOUMA_ANDROID_KS_PASS }}
-          DOUMA_ANDROID_KEY_PASS: ${{ secrets.DOUMA_ANDROID_KEY_PASS }}
-          DOUMA_ANDROID_KEY_ALIAS: ${{ vars.DOUMA_ANDROID_KEY_ALIAS }}
+          DOUMA_EXPECTED_CERT_SHA256: "2f356a9b2468cadd1860c30f9d3336abc646d29fe9ba0fb08a7f6404e80363de"
+          DOUMA_ANDROID_KEYSTORE_BASE64: ${{ secrets.DOUMA_MODULE_KEYSTORE_BASE64 }}
+          DOUMA_ANDROID_KS_PASS: ${{ secrets.DOUMA_MODULE_KS_PASS }}
+          DOUMA_ANDROID_KEY_PASS: ${{ secrets.DOUMA_MODULE_KEY_PASS }}
+          DOUMA_ANDROID_KEY_ALIAS: ${{ vars.DOUMA_MODULE_KEY_ALIAS }}
         run: bash tools/sign_android_release.sh build/android-apk/aligned.apk dist/android-arm64/Douma-android-arm64.apk
 
       - name: Verify Android module APK structure & alignment

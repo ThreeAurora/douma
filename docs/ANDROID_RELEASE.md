@@ -22,8 +22,8 @@
 ### 为什么采用「独立模块必发 + 整合版本地可用 / CI 门控」
 
 1. **合规边界清晰**：默认推送 Tag 时只发布独立模块 `Douma-android-arm64.apk` 与 `libdouma_android.so`，不会在未获授权时自动向 GitHub Release 上传二次打包的豆包官方 APK。
-2. **开箱即用路径完备**：一旦获得相应授权并评估通过 GPL-3.0 合规义务，只需在仓库 Variables 中设置 `DOUMA_ENABLE_ANDROID_INTEGRATED=true`，现有 Release 流水线即自动产出同签名、同校验的 `DoubaoIME_Douma_1.5.10_arm64.apk`。个人或内测阶段也可直接运行 `tools/build_android_integrated.sh` 本地生成。
-3. **单套密钥统一升级**：独立模块与整合版复用同一套固定发布签名密钥，不新增额外密码管理负担。
+2. **开箱即用路径完备**：一旦获得相应授权并评估通过 GPL-3.0 合规义务，只需在仓库 Variables 中设置 `DOUMA_ENABLE_ANDROID_INTEGRATED=true` 并配置整合版独立签名密钥，现有 Release 流水线即自动产出并校验 `DoubaoIME_Douma_1.5.10_arm64.apk`。个人或内测阶段也可直接运行 `tools/build_android_integrated.sh` 本地生成。
+3. **独立模块签名隔离**。模块使用专用密钥，发布时校验证书 SHA-256 指纹，其他产物不得复用。
 
 ---
 
@@ -82,7 +82,7 @@
 - **独立模块版升级**：同一固定发布密钥签名，且 `versionCode` 由 `GITHUB_RUN_NUMBER + 1` 自动递增，直接覆盖安装即可，LSPosed/NPatch 配置与用户码表保留。
 - **独立模块版卸载**：直接卸载 `com.douma.android` 并重启豆包输入法，即可无残留恢复原生豆包。
 - **整合版首次安装**：因重签名后与官方签名不同，首次安装前需卸载官方豆包输入法。
-- **整合版升级**：沿用同一固定发布密钥签名，保留豆包原包名与 `versionCode`（`100510012`），Android 允许同签名同 `versionCode` 覆盖安装；NPatch 通过内嵌模块 APK 的 ZIP CRC 自动刷新模块缓存，私有目录与外部目录中的用户配置均保留。
+- **整合版升级**：沿用整合版自身的固定发布密钥签名（与独立模块专用密钥隔离），保留豆包原包名与 `versionCode`（`100510012`），Android 允许同签名同 `versionCode` 覆盖安装；NPatch 通过内嵌模块 APK 的 ZIP CRC 自动刷新模块缓存，私有目录与外部目录中的用户配置均保留。
 - **整合版卸载**：直接系统卸载豆包输入法即可恢复纯净状态；卸载会清除应用私有及应用外部目录，如需跨卸载保留个人词库，请提前将 `Android/data/com.bytedance.android.doubaoime/files/douma/` 复制备份至 `Download/` 等公共目录。
 
 ---
@@ -118,11 +118,11 @@ base64 -w 0 douma-release.jks
 
 | 类型 | 名称 | 必填 | 用途 |
 |---|---|---|---|
-| **Secret** | `DOUMA_ANDROID_KEYSTORE_BASE64` | 正式发布必填 | 固定发布密钥库的 Base64 编码（妥善离线备份原文件） |
-| **Secret** | `DOUMA_ANDROID_KS_PASS` | 正式发布必填 | 密钥库密码 |
-| **Secret** | `DOUMA_ANDROID_KEY_PASS` | 可选 | 私钥密码（未设时默认与 `DOUMA_ANDROID_KS_PASS` 相同） |
-| **Variable** | `DOUMA_ANDROID_KEY_ALIAS` | 可选 | 密钥别名（未设时默认为 `douma`） |
-| **Variable** | `DOUMA_ENABLE_ANDROID_INTEGRATED` | 可选（默认关闭） | 设为 `true` 后，CI 与 Release 才构建并发布整合版 `DoubaoIME_Douma_1.5.10_arm64.apk`（**仅在确认授权与 GPL-3.0 合规后开启**） |
+| **Secret** | `DOUMA_MODULE_KEYSTORE_BASE64` | 正式发布必填 | 独立模块专用发布密钥库的 Base64 编码（妥善离线备份原文件） |
+| **Secret** | `DOUMA_MODULE_KS_PASS` | 正式发布必填 | 密钥库密码 |
+| **Secret** | `DOUMA_MODULE_KEY_PASS` | 可选 | 私钥密码（未设时默认与 `DOUMA_MODULE_KS_PASS` 相同） |
+| **Variable** | `DOUMA_MODULE_KEY_ALIAS` | 可选 | 密钥别名（未设时默认为 `douma`） |
+| **Variable** | `DOUMA_ENABLE_ANDROID_INTEGRATED` | 可选（默认关闭） | 设为 `true` 后，CI 与 Release 才构建并发布整合版 `DoubaoIME_Douma_1.5.10_arm64.apk`（**仅在确认授权与 GPL-3.0 合规后开启**；需另行配置整合版专用 `DOUMA_ANDROID_KEYSTORE_BASE64` / `DOUMA_ANDROID_KS_PASS` 及可选 `DOUMA_ANDROID_KEY_PASS` / `DOUMA_ANDROID_KEY_ALIAS`，不得复用独立模块密钥） |
 | **Variable** | `DOUMA_NPATCH_SIGBYPASS_LEVEL` | 可选（默认 `1`） | NPatch 签名绕过等级（`0`–`4`；默认 `1` 体积约 182 MB，若真机触发原生文件签名校验可调为 `2`） |
 
 已有 Release 机制完整保留：
