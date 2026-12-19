@@ -1,6 +1,9 @@
 #include "core/code_table.h"
 #include "common/utf8.h"
 
+#include "common/unicode.h"
+
+#include <sstream>
 #include <charconv>
 #include <algorithm>
 #include <cctype>
@@ -93,11 +96,28 @@ ImportReport CodeTable::Import(std::istream& input, ImportFormat format) {
 
 std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportFormat format,
                                                 bool allow_empty) {
+    if (input.peek() == 0xff || input.peek() == 0xfe) {
+        const bool little = input.get() == 0xff;
+        if (input.get() != (little ? 0xfe : 0xff)) return std::nullopt;
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        const auto bytes = buffer.str();
+        if (input.bad() || bytes.size() % 2) return std::nullopt;
+        auto unit = [&](std::size_t i) {
+            const auto* data = reinterpret_cast<const unsigned char*>(bytes.data()) + 2 * i;
+            return data[little ? 0 : 1] | (data[little ? 1 : 0] << 8);
+        };
+        std::string utf8;
+        if (!common::FromUtf16(bytes.size() / 2, unit, utf8)) return std::nullopt;
+        std::istringstream decoded(utf8);
+        return ReadRows(decoded, format, allow_empty);
+    }
     ImportReport report{format};
     std::vector<TableEntry> rows;
     bool header = false;
     std::string line;
     while (std::getline(input, line)) {
+        if (!common::ValidUtf8(line)) return std::nullopt;
         common::StripUtf8Bom(line);
         line = TrimAscii(line);
         if (line.empty() || line[0] == '#' || (format != ImportFormat::Table &&
@@ -146,5 +166,39 @@ std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportForma
         Install(std::move(rows));
     }
     return report;
+}
+
+bool CodeTable::ApplyOverrides(std::istream& input) {
+    CodeTable edits;
+    const auto report = edits.ReadRows(input, ImportFormat::Table, true);
+    if (!report || report->skipped) return false;
+    if (edits.entries_.empty()) return true;
+
+    for (const auto& row : edits.entries_) {
+        if (row.code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos)
+            return false;
+    }
+
+    // Both inputs are sorted. Replace whole code groups in a single pass, keeping
+    // the weight/order sort inside each group and avoiding a second full sort.
+    std::vector<TableEntry> merged;
+    merged.reserve(entries_.size() + edits.entries_.size());
+    auto base = entries_.begin();
+    for (auto& edit : edits.entries_) {
+        while (base != entries_.end() && base->code < edit.code) {
+            base->order += report->accepted;
+            merged.push_back(std::move(*base++));
+        }
+        while (base != entries_.end() && base->code == edit.code) ++base;
+        merged.push_back(std::move(edit));
+    }
+    while (base != entries_.end()) {
+        base->order += report->accepted;
+        merged.push_back(std::move(*base++));
+    }
+    short_cache_ = BuildShortCache(merged);
+    entries_ = std::move(merged);
+    loaded_ = true;
+    return true;
 }
 }  // namespace douma::core

@@ -62,15 +62,17 @@
 
 ### 配置文件位置与热重载
 
-豆码优先读取用户自定义文件，缺失时自动回退 APK 内置简单鹤码表（`assets/douma/code_table.txt` 与 `aux1.tsv`）：
+基础码表按以下顺序查找，使用第一份 `code_table.txt` 及其同目录的方案和辅助码。
 
-1. **宿主私有目录**（最高优先级，同签名升级完整保留）：
-   `/data/data/com.bytedance.android.doubaoime/files/douma/`
-2. **免 Root 可访问的应用外部目录**（无需额外存储权限，支持 USB/文件管理器导入导出）：
-   `Android/data/com.bytedance.android.doubaoime/files/douma/`
+1. **应用外部目录** `Android/data/com.bytedance.android.doubaoime/files/douma/`
+2. **宿主私有目录** `/data/data/com.bytedance.android.doubaoime/files/douma/`
+3. **APK 内置简单鹤** `assets/douma/`。此时仍可单独提供 `scheme.ini`，外部优先。
+
+自定义词条单独查找，外部优先于私有，只加载一份。即使使用私有或内置基础码表，也可只在外部目录放词条文件。设备设置 `config.properties` 仍以私有目录的同名键为准。
 
 支持文件：
 - `code_table.txt`（个人码表，支持标准 TSV、手心/百度、搜狗、Rime `.dict.yaml`）
+- `custom_entries.txt`（按完整编码覆盖基础词条）
 - `aux1.tsv`（五码辅助码表）
 - `scheme.ini`（方案规则覆盖）
 - `config.properties`（运行期开关，示例）：

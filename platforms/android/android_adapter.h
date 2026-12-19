@@ -21,11 +21,7 @@ struct NativeCandidateInput {
     bool from_module = false;
 };
 
-struct ImportSummary {
-    core::ImportFormat format = core::ImportFormat::Auto;
-    std::size_t accepted = 0;
-    std::size_t skipped = 0;
-};
+using ImportSummary = core::ImportReport;
 
 // Android host adapter wrapping douma::core::Engine and InputSession.
 // Strips module-injected entries before feeding native snapshots to core,
@@ -36,13 +32,14 @@ public:
                             std::size_t page_size = 9,
                             bool single_char = false);
 
-    // Build a new Engine from UTF-8 table text (auto-detects Rime/Shouxin/Baidu/Sogou/TSV),
+    // Build a new Engine from UTF-8 or BOM-marked UTF-16 table data (auto-detects Rime/Shouxin/Baidu/Sogou/TSV),
     // optional aux1.tsv text, and optional scheme.ini overrides.
     static std::shared_ptr<const core::Engine> BuildEngineFromText(
         const std::string& table_utf8,
         const std::string& aux_utf8,
         const std::string& scheme_ini_utf8,
-        ImportSummary* report_out = nullptr);
+        ImportSummary* report_out = nullptr,
+        const std::string& custom = {});
 
     // Replace active engine atomically and reset current composition.
     bool ReloadEngine(std::shared_ptr<const core::Engine> engine);

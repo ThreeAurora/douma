@@ -1,4 +1,5 @@
 #include "android_adapter.h"
+#include "core/profile.h"
 
 #include <sstream>
 #include <stdexcept>
@@ -19,29 +20,13 @@ std::shared_ptr<const core::Engine> AndroidAdapter::BuildEngineFromText(
     const std::string& table_utf8,
     const std::string& aux_utf8,
     const std::string& scheme_ini_utf8,
-    ImportSummary* report_out) {
-    core::CodeTable table;
-    std::istringstream table_stream(table_utf8);
-    const auto rep = table.Import(table_stream);
-    if (report_out) {
-        report_out->format = rep.format;
-        report_out->accepted = rep.accepted;
-        report_out->skipped = rep.skipped;
-    }
-    if (!rep.accepted) return nullptr;
-
-    core::AuxTable aux;
-    if (!aux_utf8.empty()) {
-        std::istringstream aux_stream(aux_utf8);
-        aux.LoadFromStream(aux_stream);
-    }
-
-    core::Scheme scheme = core::DefaultJdeScheme();
-    if (!scheme_ini_utf8.empty()) {
-        std::istringstream scheme_stream(scheme_ini_utf8);
-        core::LoadSchemeOverrides(scheme_stream, scheme);
-    }
-    return std::make_shared<core::Engine>(std::move(table), std::move(aux), std::move(scheme));
+    ImportSummary* report_out,
+    const std::string& custom) {
+    std::istringstream table(table_utf8), aux(aux_utf8), rules(scheme_ini_utf8), edits(custom);
+    auto profile = core::ReadProfile(table, &aux, &rules, &edits, report_out);
+    if (!profile) return nullptr;
+    return std::make_shared<core::Engine>(std::move(profile->table), std::move(profile->aux),
+                                          std::move(profile->scheme));
 }
 
 bool AndroidAdapter::ReloadEngine(std::shared_ptr<const core::Engine> engine) {

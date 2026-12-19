@@ -31,6 +31,7 @@ constexpr UINT kCmdToggleFullPinyin = 1004;
 constexpr UINT kCmdToggleAutoStart = 1005;
 constexpr UINT kCmdReloadTable = 1006;
 constexpr UINT kCmdOpenDataDir = 1007;
+constexpr UINT kCmdEditCustom = 1009;
 constexpr UINT kCmdExit = 1008;
 
 constexpr wchar_t kRegConfigKey[] = L"Software\\Douma";
@@ -185,7 +186,7 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, kCmdStatus, g_status_text.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g_runtime.Enabled() ? MF_CHECKED : 0),
-                kCmdToggleEnabled, L"启用简单鹤挂接");
+                kCmdToggleEnabled, L"启用豆码挂接");
     AppendMenuW(menu, MF_STRING | (g_runtime.SingleCharMode() ? MF_CHECKED : 0),
                 kCmdToggleSingleChar, L"仅挂接单字");
     AppendMenuW(menu, MF_STRING | (g_runtime.FullPinyinBridge() ? MF_CHECKED : 0),
@@ -193,6 +194,7 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
                 kCmdToggleAutoStart, L"开机自启动");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kCmdEditCustom, L"编辑自定义词条");
     AppendMenuW(menu, MF_STRING, kCmdReloadTable, L"重新加载码表");
     AppendMenuW(menu, MF_STRING, kCmdOpenDataDir, L"打开码表目录");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -246,8 +248,22 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                     SetAutoStart(!IsAutoStartEnabled());
                     break;
                 case kCmdReloadTable:
-                    g_runtime.TriggerReload();
+                    if (!g_runtime.TriggerReload())
+                        MessageBoxW(nullptr, L"加载失败，已保留原方案。请检查码表、方案和自定义词条。",
+                                    L"豆码 Douma", MB_OK | MB_ICONWARNING);
                     break;
+                case kCmdEditCustom: {
+                    const auto file = g_data_dir / L"custom_entries.txt";
+                    std::ofstream create(file, std::ios::app);
+                    if (!create) {
+                        MessageBoxW(nullptr, L"无法打开自定义词条文件。", L"豆码", MB_OK | MB_ICONERROR);
+                        break;
+                    }
+                    create.close();
+                    const auto arg = L"\"" + file.wstring() + L"\"";
+                    ShellExecuteW(nullptr, L"open", L"notepad.exe", arg.c_str(), nullptr, SW_SHOW);
+                    break;
+                }
                 case kCmdOpenDataDir:
                     ShellExecuteW(nullptr, L"open", g_data_dir.c_str(), nullptr, nullptr,
                                   SW_SHOWNORMAL);

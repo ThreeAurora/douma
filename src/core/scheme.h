@@ -21,6 +21,8 @@ struct PairAlias {
 struct Scheme {
     std::string name = "jde";
 
+    bool ignore_base_table = false;
+
     // Pairwise alias derivation (e.g. xo->xq, qo->qx, cl->cs, zl->zs).
     std::vector<PairAlias> pair_aliases;
     std::size_t alias_min_len = 4;
@@ -69,7 +71,7 @@ Scheme DefaultJdeScheme();
 Scheme GenericTableScheme();
 
 // Apply optional INI-style overrides from a stream or file (scheme.ini).
-// Unknown keys are ignored; returns false only if file cannot be opened.
+// Unknown keys are ignored; unknown presets and read errors fail.
 bool LoadSchemeOverrides(std::istream& input, Scheme& scheme);
 bool LoadSchemeOverridesFile(const std::filesystem::path& path, Scheme& scheme);
 

@@ -3,6 +3,7 @@
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/pipeline.h"
+#include "core/profile.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
 
@@ -183,6 +184,38 @@ void TestShortCache() {
     EXPECT(table.LoadFromStream(empty) && table.Lookup("a", 3).empty());
 }
 
+void TestProfileImport() {
+    CodeTable table;
+    for (bool little : {false, true}) {
+        std::string bytes;
+        for (auto unit : std::u16string(u"\ufeffji=1,𠮷\r\nji=2,吉\n")) {
+            bytes += static_cast<char>(little ? unit : unit >> 8);
+            bytes += static_cast<char>(little ? unit >> 8 : unit);
+        }
+        std::istringstream input(bytes);
+        auto report = table.Import(input);
+        EXPECT(report.accepted == 2 && report.format == ImportFormat::Phrase);
+        EXPECT(table.Lookup("ji", 3) == std::vector<std::string>({"𠮷", "吉"}));
+    }
+    for (const std::string bad : {"\xff\xfeX", "\xfe\xff\xd8\x01", "ab 甲\na \xc0\x80",
+                                  "ab \xed\xa0\x80", "ab \xf4\x90\x80\x80"}) {
+        std::istringstream input(bad);
+        EXPECT(!table.Import(input).accepted);
+        EXPECT(table.Lookup("ji", 1).at(0) == "𠮷");
+    }
+    std::istringstream base("\xef\xbb\xbf" "a 甲\nji 旧 99\nji 词\njia 家\nz 末\n");
+    EXPECT(table.Import(base).accepted == 5);
+    std::istringstream broken("ji 新\n1 错\n");
+    EXPECT(!table.ApplyOverrides(broken));
+    EXPECT(table.Lookup("ji", 1).at(0) == "旧");
+    std::istringstream custom("ji 次 1\nji 首 2\nb 新增\n");
+    EXPECT(table.ApplyOverrides(custom));
+    EXPECT(table.Lookup("ji", 3) == std::vector<std::string>({"首", "次", "家"}));
+    EXPECT(table.Lookup("ji", 10) == table.Lookup("ji", 3));
+    EXPECT(table.Lookup("b", 1).at(0) == "新增");
+    EXPECT(table.Lookup("a", 1).at(0) == "甲" && table.Lookup("z", 1).at(0) == "末");
+}
+
 void TestDictionaryFiles() {
     namespace fs = std::filesystem;
     const auto dir = fs::temp_directory_path() /
@@ -222,6 +255,26 @@ void TestDictionaryFiles() {
     std::ofstream(db, std::ios::binary) << bytes;
     EXPECT(!index.Load(db) && index.size() == 0);
     EXPECT(fs::remove(db));
+    const auto rules = dir / "scheme.ini";
+    const auto edits = dir / "custom_entries.txt";
+    std::ofstream(rules) << "scheme_preset = empty\n";
+    auto empty = LoadProfile(path, {}, rules);
+    EXPECT(empty && !empty->table.size() && !empty->scheme.aux_enabled);
+    std::ofstream(edits) << "ab 覆盖\n";
+    auto personal = LoadProfile(path, {}, rules);
+    EXPECT(personal && personal->table.size() == 1);
+    std::ofstream(rules) << "preset=generic\n";
+    EXPECT(!LoadProfile(path, {}, rules));
+    std::ofstream(path) << "ab,1=旧\ncd,2=保留\n";
+    auto profile = LoadProfile(path, {}, rules);
+    EXPECT(profile && profile->scheme.name == "generic" && profile->table.size() == 2);
+    EXPECT(profile->table.Lookup("ab", 1).at(0) == "覆盖");
+    std::ofstream(edits) << "invalid\n";
+    EXPECT(!LoadProfile(path, {}, rules));
+    EXPECT(fs::remove(edits));
+    std::ofstream(rules) << "preset=unknown\n";
+    EXPECT(!LoadProfile(path, {}, rules));
+    EXPECT(fs::remove(rules) && fs::remove(path));
     EXPECT(fs::remove(dir));
 }
 
@@ -471,6 +524,7 @@ int main() {
     TestAliasEngine();
     TestCodeTableAndAliasExcludesAbbreviated();
     TestShortCache();
+    TestProfileImport();
     TestDictionaryFiles();
     TestPipelineRules();
     TestShuangpinAbbreviatedSentenceBridge();

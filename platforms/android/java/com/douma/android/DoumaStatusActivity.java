@@ -111,9 +111,12 @@ public final class DoumaStatusActivity extends Activity {
         sb.append("   • 快捷候选覆盖键 2 / 3（默认关闭，支持左2右3 / 左3右2、26键/双拼/九键/英文/五笔）\n");
         sb.append("   • Android 兼容优化（MIUI 字体回退缓存、重签名版短信验证码登录兜底）\n");
         sb.append("5. 自定义码表与配置（升级保留）：\n");
-        sb.append("   可放置 code_table.txt / aux1.tsv / scheme.ini / config.properties 至：\n");
-        sb.append("   • 私有目录：/data/data/").append(TARGET_PKG).append("/files/douma/\n");
+        sb.append("   scheme.ini 首行可写 preset=jde、generic 或 empty（只用自定义词条）。\n");
+        sb.append("   custom_entries.txt 每行写小写编码、词和可选权重，以空格分隔，同码整组替换。\n");
+        sb.append("   可放置 code_table.txt / custom_entries.txt / aux1.tsv / scheme.ini / config.properties 至：\n");
         sb.append("   • 外部目录：Android/data/").append(TARGET_PKG).append("/files/douma/\n");
+        sb.append("   • 私有目录：/data/data/").append(TARGET_PKG).append("/files/douma/\n");
+        sb.append("   基础码表依次使用外部、私有、内置版本。自定义词条单独查找，外部优先，可只放词条文件。\n");
         sb.append("   （config.properties 支持 enabled=true/false、single_char=true/false，修改后约 5 秒自动热重载）\n");
 
         return sb.toString();

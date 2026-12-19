@@ -1,6 +1,7 @@
 package com.douma.android;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -158,9 +159,18 @@ public final class DoumaCore implements AutoCloseable {
 
     public DoumaCore(String tableUtf8, String auxUtf8, String schemeIniUtf8,
                      int pageSize, boolean singleChar, long[] outReport) {
+        this(bytes(tableUtf8), bytes(auxUtf8), bytes(schemeIniUtf8), null, pageSize, singleChar, outReport);
+    }
+
+    private static byte[] bytes(String text) {
+        return text == null ? null : text.getBytes(StandardCharsets.UTF_8);
+    }
+
+    DoumaCore(byte[] table, byte[] aux, byte[] rules, byte[] custom,
+              int pageSize, boolean singleChar, long[] outReport) {
         ensureNativeLoaded();
         this.pageSize = pageSize > 0 ? pageSize : 9;
-        this.handle = nativeCreate(tableUtf8, auxUtf8, schemeIniUtf8,
+        this.handle = nativeCreate(table, aux, rules, custom,
                 this.pageSize, singleChar, outReport);
         if (this.handle == 0) {
             throw new IllegalArgumentException("Failed to load Douma code table");
@@ -169,7 +179,11 @@ public final class DoumaCore implements AutoCloseable {
 
     public synchronized boolean reload(String tableUtf8, String auxUtf8,
                                        String schemeIniUtf8, long[] outReport) {
-        return handle != 0 && nativeReload(handle, tableUtf8, auxUtf8, schemeIniUtf8, outReport);
+        return reload(bytes(tableUtf8), bytes(auxUtf8), bytes(schemeIniUtf8), null, outReport);
+    }
+
+    synchronized boolean reload(byte[] table, byte[] aux, byte[] rules, byte[] custom, long[] outReport) {
+        return handle != 0 && nativeReload(handle, table, aux, rules, custom, outReport);
     }
 
     public synchronized void setSingleCharMode(boolean singleChar) {
@@ -221,11 +235,11 @@ public final class DoumaCore implements AutoCloseable {
         }
     }
 
-    private static native long nativeCreate(String tableUtf8, String auxUtf8,
-            String schemeIniUtf8, int pageSize, boolean singleChar, long[] outReport);
+    private static native long nativeCreate(byte[] table, byte[] aux,
+            byte[] rules, byte[] custom, int pageSize, boolean singleChar, long[] outReport);
     private static native void nativeDestroy(long handle);
-    private static native boolean nativeReload(long handle, String tableUtf8, String auxUtf8,
-            String schemeIniUtf8, long[] outReport);
+    private static native boolean nativeReload(long handle, byte[] table, byte[] aux,
+            byte[] rules, byte[] custom, long[] outReport);
     private static native void nativeSetSingleChar(long handle, boolean singleChar);
     private static native long nativeUpdateComposition(long handle, String rawOrComp);
     private static native void nativeReset(long handle);

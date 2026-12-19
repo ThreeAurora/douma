@@ -1,6 +1,8 @@
 // JNI bridge for libdouma_android.so (Android NDK / ARM64).
 // Exposes douma::android::AndroidAdapter to Java (com.douma.android.DoumaCore).
 #include "android_adapter.h"
+#include "common/unicode.h"
+#include "common/utf8.h"
 
 #include <jni.h>
 
@@ -14,18 +16,38 @@ namespace {
 using namespace douma::android;
 using namespace douma::core;
 
+std::string FromBytes(JNIEnv* env, jbyteArray data) {
+    if (!data) return {};
+    const auto n = env->GetArrayLength(data);
+    std::string out(n, '\0');
+    if (n) env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(out.data()));
+    return out;
+}
+
+// JNI's modified UTF-8 encodes supplementary characters as two surrogate halves.
+// Keep native snapshots and imported dictionary words in standard UTF-8.
 std::string FromJString(JNIEnv* env, jstring js) {
     if (!js) return {};
-    const char* chars = env->GetStringUTFChars(js, nullptr);
+    const auto* chars = env->GetStringChars(js, nullptr);
     if (!chars) return {};
-    const jsize len = env->GetStringUTFLength(js);
-    std::string out(chars, static_cast<std::size_t>(len));
-    env->ReleaseStringUTFChars(js, chars);
+    std::string out;
+    if (!douma::common::FromUtf16(env->GetStringLength(js),
+                                  [&](std::size_t i) { return chars[i]; }, out)) out.clear();
+    env->ReleaseStringChars(js, chars);
     return out;
 }
 
 jstring ToJString(JNIEnv* env, const std::string& s) {
-    return env->NewStringUTF(s.c_str());
+    std::vector<jchar> units;
+    for (auto cp : douma::common::DecodeUtf8Codepoints(s)) {
+        if (cp < 0x10000) units.push_back(static_cast<jchar>(cp));
+        else {
+            cp -= 0x10000;
+            units.push_back(static_cast<jchar>(0xd800 + (cp >> 10)));
+            units.push_back(static_cast<jchar>(0xdc00 + (cp & 1023)));
+        }
+    }
+    return env->NewString(units.data(), static_cast<jsize>(units.size()));
 }
 
 AndroidAdapter* FromHandle(jlong handle) {
@@ -37,14 +59,12 @@ AndroidAdapter* FromHandle(jlong handle) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_com_douma_android_DoumaCore_nativeCreate(
-    JNIEnv* env, jclass, jstring table_utf8, jstring aux_utf8, jstring scheme_ini_utf8,
+    JNIEnv* env, jclass, jbyteArray table, jbyteArray aux, jbyteArray rules, jbyteArray custom,
     jint page_size, jboolean single_char, jlongArray out_report) {
     ImportSummary summary{};
     auto engine = AndroidAdapter::BuildEngineFromText(
-        FromJString(env, table_utf8),
-        FromJString(env, aux_utf8),
-        FromJString(env, scheme_ini_utf8),
-        &summary);
+        FromBytes(env, table), FromBytes(env, aux), FromBytes(env, rules),
+        &summary, FromBytes(env, custom));
 
     if (out_report && env->GetArrayLength(out_report) >= 2) {
         jlong vals[2] = {static_cast<jlong>(summary.accepted), static_cast<jlong>(summary.skipped)};
@@ -64,16 +84,14 @@ JNIEXPORT void JNICALL Java_com_douma_android_DoumaCore_nativeDestroy(
 }
 
 JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_nativeReload(
-    JNIEnv* env, jclass, jlong handle, jstring table_utf8, jstring aux_utf8,
-    jstring scheme_ini_utf8, jlongArray out_report) {
+    JNIEnv* env, jclass, jlong handle, jbyteArray table, jbyteArray aux,
+    jbyteArray rules, jbyteArray custom, jlongArray out_report) {
     auto* adapter = FromHandle(handle);
     if (!adapter) return JNI_FALSE;
     ImportSummary summary{};
     auto engine = AndroidAdapter::BuildEngineFromText(
-        FromJString(env, table_utf8),
-        FromJString(env, aux_utf8),
-        FromJString(env, scheme_ini_utf8),
-        &summary);
+        FromBytes(env, table), FromBytes(env, aux), FromBytes(env, rules),
+        &summary, FromBytes(env, custom));
     if (out_report && env->GetArrayLength(out_report) >= 2) {
         jlong vals[2] = {static_cast<jlong>(summary.accepted), static_cast<jlong>(summary.skipped)};
         env->SetLongArrayRegion(out_report, 0, 2, vals);

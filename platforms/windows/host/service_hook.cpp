@@ -8,7 +8,7 @@
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/pipeline.h"
-#include "core/scheme.h"
+#include "core/profile.h"
 #include "doubao_profile.h"
 #include "shared_state.h"
 
@@ -63,12 +63,6 @@ using FnCloneSyllables = MsvcVectorU16*(__fastcall*)(void* native_cand, MsvcVect
 using FnMakePhrase = void*(__fastcall*)(MsvcWstring* text_consumed, MsvcVectorU16* syl_consumed,
                                         std::uint16_t flags, const MsvcString* extra);
 
-struct RuntimeData {
-    CodeTable table;
-    AuxTable aux;
-    Scheme scheme = DefaultJdeScheme();
-};
-
 HMODULE g_self = nullptr;
 HANDLE g_map = nullptr;
 SharedState* g_shared = nullptr;
@@ -88,7 +82,7 @@ FnCloneSyllables g_clone_syllables = nullptr;
 FnMakePhrase g_make_phrase = nullptr;
 
 std::mutex g_data_mutex;
-std::shared_ptr<const RuntimeData> g_data;
+std::shared_ptr<const Profile> g_data;
 std::uint32_t g_loaded_reload_seq = 0;
 
 // 4-code native snapshot cache for 5-key aux filtering within the same session epoch.
@@ -180,39 +174,23 @@ void ReloadDictionariesIfNeeded() {
         if (g_data && seq == g_loaded_reload_seq) return;
     }
 
-    auto next = std::make_shared<RuntimeData>();
-    const auto scheme_path = PathFromUtf8(g_shared->scheme_path);
-    if (!scheme_path.empty()) {
-        LoadSchemeOverridesFile(scheme_path, next->scheme);
-    }
-
-    const auto table_path = PathFromUtf8(g_shared->table_path);
-    if (!table_path.empty()) {
-        std::ifstream in(table_path, std::ios::binary);
-        if (in) {
-            next->table.Import(in);
-        }
-    }
-
-    const auto aux_path = PathFromUtf8(g_shared->aux_path);
-    if (!aux_path.empty()) {
-        next->aux.Load(aux_path);
-    }
-
-    if (next->table.size() > 0) {
-        std::lock_guard<std::mutex> lock(g_data_mutex);
-        g_data = next;
-        g_loaded_reload_seq = seq;
-        g_shared->table_entries.store(static_cast<std::uint32_t>(next->table.size()),
-                                      std::memory_order_release);
-    }
+    auto next = LoadProfile(PathFromUtf8(g_shared->table_path),
+                            PathFromUtf8(g_shared->aux_path),
+                            PathFromUtf8(g_shared->scheme_path));
+    std::lock_guard<std::mutex> lock(g_data_mutex);
+    if (seq != g_shared->reload_seq.load(std::memory_order_acquire)) return;
+    g_loaded_reload_seq = seq;
+    if (!next) return;
+    g_data = std::make_shared<Profile>(std::move(*next));
+    g_shared->table_entries.store(static_cast<std::uint32_t>(g_data->table.size()),
+                                  std::memory_order_release);
 }
 
 void InjectDoumaCandidates(void* ranked_result) {
     if (!ranked_result || !g_profile || !g_shared) return;
 
     ReloadDictionariesIfNeeded();
-    std::shared_ptr<const RuntimeData> data;
+    std::shared_ptr<const Profile> data;
     {
         std::lock_guard<std::mutex> lock(g_data_mutex);
         data = g_data;

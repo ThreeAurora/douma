@@ -1,4 +1,5 @@
 #include "core/scheme.h"
+#include "common/unicode.h"
 
 #include "common/utf8.h"
 
@@ -127,6 +128,7 @@ bool LoadSchemeOverrides(std::istream& input, Scheme& scheme) {
     std::string line;
     bool first_line = true;
     while (std::getline(input, line)) {
+        if (!common::ValidUtf8(line)) return false;
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
@@ -145,11 +147,17 @@ bool LoadSchemeOverrides(std::istream& input, Scheme& scheme) {
         const std::string key = common::TrimAscii(std::string_view(line).substr(0, eq));
         const std::string val = common::TrimAscii(std::string_view(line).substr(eq + 1));
 
-        if (key == "preset") {
+        if (key == "preset" || key == "scheme_preset") {
             if (val == "generic") {
                 scheme = GenericTableScheme();
             } else if (val == "jde") {
                 scheme = DefaultJdeScheme();
+            } else if (val == "empty") {
+                scheme = GenericTableScheme();
+                scheme.name = "empty";
+                scheme.ignore_base_table = true;
+            } else {
+                return false;
             }
         } else if (key == "name") {
             scheme.name = val;
@@ -197,7 +205,7 @@ bool LoadSchemeOverrides(std::istream& input, Scheme& scheme) {
             scheme.full_pinyin_bridge = ParseBool(val, scheme.full_pinyin_bridge);
         }
     }
-    return true;
+    return input.eof() && !input.bad();
 }
 
 bool LoadSchemeOverridesFile(const std::filesystem::path& path, Scheme& scheme) {

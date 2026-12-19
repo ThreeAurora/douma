@@ -1,6 +1,7 @@
 #include "core/aux_table.h"
 
 #include "common/utf8.h"
+#include "common/unicode.h"
 
 #include <fstream>
 #include <system_error>
@@ -12,6 +13,7 @@ bool AuxTable::LoadFromStream(std::istream& input) {
     std::string line;
     bool first = true;
     while (std::getline(input, line)) {
+        if (!common::ValidUtf8(line)) return false;
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }

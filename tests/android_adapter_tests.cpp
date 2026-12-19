@@ -85,5 +85,19 @@ int main() {
     CHECK(adapter.Page().items.size() == 2);
     CHECK(adapter.Page().items[0].text == "第一" && adapter.Page().items[1].text == "第二");
 
+    auto custom = AndroidAdapter::BuildEngineFromText(
+        "ab,1=旧\ncd,2=保留\n", "", "preset=generic", &summary, "ab 覆盖\n");
+    CHECK(adapter.ReloadEngine(custom));
+    CHECK(adapter.ApplyNativeSnapshot(adapter.UpdateComposition("ab"), {}));
+    CHECK(adapter.Page().items.at(0).text == "覆盖");
+    CHECK(!adapter.ReloadEngine(AndroidAdapter::BuildEngineFromText(
+        table_text, "", "preset=jde", nullptr, "invalid")));
+    CHECK(adapter.Page().items.at(0).text == "覆盖");
+    CHECK(adapter.ReloadEngine(AndroidAdapter::BuildEngineFromText(
+        table_text, "", "preset=empty", &summary)));
+    CHECK(adapter.ApplyNativeSnapshot(adapter.UpdateComposition("xo"), {{"原生"}}));
+    CHECK(adapter.host_code() == "xo");
+    CHECK(adapter.Page().items.size() == 1 && adapter.Page().items[0].text == "原生");
+
     return 0;
 }

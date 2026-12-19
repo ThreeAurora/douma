@@ -35,8 +35,10 @@ class CodeTable {
 public:
     bool Load(const std::filesystem::path& path);
     bool LoadFromStream(std::istream& input);
-    // UTF-8 input. Failed or empty imports leave the current table intact.
+    // UTF-8 or BOM-marked UTF-16 input. Failed or empty imports leave the current table intact.
     ImportReport Import(std::istream& input, ImportFormat format = ImportFormat::Auto);
+    // Replace all exact matches for each supplied code. Invalid rows reject the entire edit.
+    bool ApplyOverrides(std::istream& input);
     bool ReloadIfChanged(const std::filesystem::path& path);
     bool NeedsReload(const std::filesystem::path& path) const;
 

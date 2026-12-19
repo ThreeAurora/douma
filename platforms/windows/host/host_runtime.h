@@ -68,7 +68,7 @@ public:
     bool SingleCharMode() const;
     void SetFullPinyinBridge(bool enabled);
     bool FullPinyinBridge() const;
-    void TriggerReload();
+    bool TriggerReload();
 
     std::uint32_t HookStatusCode() const;
     std::uint64_t HookCalls() const;

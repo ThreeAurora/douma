@@ -1149,7 +1149,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     }
 
     // =====================================================================
-    // Existing Table & Config Loading (unchanged pending cross-platform spec)
+    // Shared profile loading and Android-only preferences
     // =====================================================================
 
     private static File[] candidateConfigDirs() {
@@ -1165,12 +1165,12 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         } catch (Throwable ignored) {
             // External storage may be unavailable before user unlock.
         }
-        return new File[]{privateDir, externalDir};
+        return new File[]{externalDir, privateDir};
     }
 
     private static String computeConfigStamp(File[] dirs) {
         StringBuilder sb = new StringBuilder();
-        String[] names = {"config.properties", "code_table.txt", "aux1.tsv", "scheme.ini"};
+        String[] names = {"config.properties", "code_table.txt", "custom_entries.txt", "aux1.tsv", "scheme.ini"};
         for (File dir : dirs) {
             if (dir == null) {
                 sb.append("null;");
@@ -1204,7 +1204,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             }
 
             Properties props = loadProperties(dirs);
-            enabled = Boolean.parseBoolean(props.getProperty("enabled", "true").trim());
+            boolean newEnabled = Boolean.parseBoolean(props.getProperty("enabled", "true").trim());
             boolean newSingleChar = Boolean.parseBoolean(props.getProperty("single_char", "false").trim());
             int pageSize = DEFAULT_PAGE_SIZE;
             try {
@@ -1213,64 +1213,34 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             } catch (NumberFormatException ignored) {
             }
 
-            String tableText = "";
-            String auxText = "";
-            String schemeText = "";
-            String sourceDesc = "builtin";
-
-            for (File dir : dirs) {
-                if (dir == null) continue;
-                File tableFile = new File(dir, "code_table.txt");
-                if (tableFile.isFile() && tableFile.canRead()) {
-                    tableText = readUtf8(tableFile);
-                    File auxFile = new File(dir, "aux1.tsv");
-                    if (auxFile.isFile() && auxFile.canRead()) auxText = readUtf8(auxFile);
-                    File schemeFile = new File(dir, "scheme.ini");
-                    if (schemeFile.isFile() && schemeFile.canRead()) schemeText = readUtf8(schemeFile);
-                    sourceDesc = dir.getAbsolutePath();
-                    break;
-                }
-            }
-
-            if (tableText.isEmpty()) {
-                tableText = readBuiltinAsset("assets/douma/code_table.txt");
-                auxText = readBuiltinAsset("assets/douma/aux1.tsv");
-                for (File dir : dirs) {
-                    if (dir == null) continue;
-                    File schemeFile = new File(dir, "scheme.ini");
-                    if (schemeFile.isFile() && schemeFile.canRead()) {
-                        schemeText = readUtf8(schemeFile);
-                        break;
-                    }
-                }
-            }
-
-            if (tableText.isEmpty()) {
-                loadedStamp = stamp;
-                singleCharMode = newSingleChar;
-                Log.i(TAG, "No code table available; running passthrough.");
-                return;
+            DoumaProfileFiles files = new DoumaProfileFiles(dirs[0], dirs[1]);
+            byte[] table = readOptional(files.tableDir, "code_table.txt");
+            byte[] aux = readOptional(files.rulesDir, "aux1.tsv");
+            byte[] rules = readOptional(files.rulesDir, "scheme.ini");
+            byte[] custom = readOptional(files.customDir, "custom_entries.txt");
+            if (files.tableDir == null) {
+                table = readBuiltinAsset("assets/douma/code_table.txt");
+                if (aux == null) aux = readBuiltinAsset("assets/douma/aux1.tsv");
             }
 
             long[] report = new long[2];
             DoumaCore existing = core;
             if (existing != null) {
-                if (existing.reload(tableText, auxText, schemeText, report)) {
-                    existing.setSingleCharMode(newSingleChar);
-                    singleCharMode = newSingleChar;
+                if (!existing.reload(table, aux, rules, custom, report)) {
+                    Log.w(TAG, "Invalid profile, keeping previous table");
                     loadedStamp = stamp;
-                    Log.i(TAG, "Reloaded Douma table from " + sourceDesc
-                            + ": accepted=" + report[0] + " skipped=" + report[1]
-                            + " singleChar=" + newSingleChar + " enabled=" + enabled);
+                    return;
                 }
+                existing.setSingleCharMode(newSingleChar);
             } else {
-                core = new DoumaCore(tableText, auxText, schemeText, pageSize, newSingleChar, report);
-                singleCharMode = newSingleChar;
-                loadedStamp = stamp;
-                Log.i(TAG, "Loaded Douma table from " + sourceDesc
-                        + ": accepted=" + report[0] + " skipped=" + report[1]
-                        + " singleChar=" + newSingleChar + " enabled=" + enabled);
+                core = new DoumaCore(table, aux, rules, custom, pageSize, newSingleChar, report);
             }
+            enabled = newEnabled;
+            singleCharMode = newSingleChar;
+            loadedStamp = stamp;
+            Log.i(TAG, "Loaded profile " + (files.tableDir == null ? "builtin" : files.tableDir)
+                    + " custom=" + files.customDir
+                    + ": accepted=" + report[0] + " skipped=" + report[1]);
         } catch (Throwable t) {
             Log.e(TAG, "Failed to load code table", t);
         }
@@ -1278,8 +1248,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
 
     private static Properties loadProperties(File[] dirs) {
         Properties props = new Properties();
-        for (int i = dirs.length - 1; i >= 0; --i) {
-            File dir = dirs[i];
+        // Device settings retain private precedence, independent of dictionary priority.
+        for (File dir : dirs) {
             if (dir == null) continue;
             File cfg = new File(dir, "config.properties");
             if (cfg.isFile() && cfg.canRead()) {
@@ -1294,39 +1264,48 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         return props;
     }
 
-    private static String readBuiltinAsset(String entryName) {
+    private static byte[] readOptional(File dir, String name) throws Exception {
+        if (dir == null) return null;
+        File file = new File(dir, name);
+        if (!file.exists()) return null;
+        try (FileInputStream in = new FileInputStream(file)) {
+            return readBytes(in);
+        }
+    }
+
+    private static byte[] readBuiltinAsset(String entryName) {
         if (modulePath != null && !modulePath.isEmpty()) {
-            String fromZip = readAssetFromApk(modulePath, entryName);
-            if (!fromZip.isEmpty()) return fromZip;
+            byte[] fromZip = readAssetFromApk(modulePath, entryName);
+            if (fromZip != null) return fromZip;
         }
         ClassLoader cl = DoumaXposedEntry.class.getClassLoader();
         if (cl != null) {
             try (InputStream in = cl.getResourceAsStream(entryName)) {
-                if (in != null) return readStreamUtf8(in);
+                if (in != null) return readBytes(in);
             } catch (Throwable ignored) {
             }
         }
-        return "";
+        return null;
     }
 
-    private static String readAssetFromApk(String apkPath, String entryName) {
+    private static byte[] readAssetFromApk(String apkPath, String entryName) {
         try (ZipFile zip = new ZipFile(apkPath)) {
             ZipEntry entry = zip.getEntry(entryName);
-            if (entry == null) return "";
+            if (entry == null) return null;
             try (InputStream in = zip.getInputStream(entry)) {
-                return readStreamUtf8(in);
+                return readBytes(in);
             }
         } catch (Throwable ignored) {
-            return "";
+            return null;
         }
     }
 
-    private static String readStreamUtf8(InputStream in) throws Exception {
+    private static byte[] readBytes(InputStream in) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         int n;
         while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        return out.toString(StandardCharsets.UTF_8.name());
+        return out.toByteArray();
     }
 
     private static String readUtf8(File file) throws Exception {

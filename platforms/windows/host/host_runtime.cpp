@@ -4,7 +4,7 @@
 #include <tlhelp32.h>
 
 #include "core/alias_rule.h"
-#include "core/code_table.h"
+#include "core/profile.h"
 #include "core/shuangpin.h"
 #include "doubao_profile.h"
 
@@ -103,21 +103,10 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     loaded_entries_out = 0;
     config_ = config;
 
-    if (config_.table_path.empty() || !std::filesystem::exists(config_.table_path)) {
-        return false;
-    }
-    {
-        CodeTable check_table;
-        std::ifstream in(config_.table_path, std::ios::binary);
-        const auto rep = check_table.Import(in);
-        if (!rep.accepted) return false;
-        loaded_entries_out = rep.accepted;
-    }
-
-    scheme_ = DefaultJdeScheme();
-    if (!config_.scheme_path.empty() && std::filesystem::exists(config_.scheme_path)) {
-        LoadSchemeOverridesFile(config_.scheme_path, scheme_);
-    }
+    auto profile = LoadProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    if (!profile) return false;
+    loaded_entries_out = profile->table.size();
+    scheme_ = std::move(profile->scheme);
     if (scheme_.full_pinyin_bridge) {
         config_.full_pinyin_bridge = true;
     }
@@ -150,11 +139,11 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
 
     CopyUtf8Field(shared_->table_path, sizeof(shared_->table_path),
                   WideToUtf8(std::filesystem::absolute(config_.table_path).wstring()));
-    if (!config_.aux_path.empty() && std::filesystem::exists(config_.aux_path)) {
+    if (!config_.aux_path.empty()) {
         CopyUtf8Field(shared_->aux_path, sizeof(shared_->aux_path),
                       WideToUtf8(std::filesystem::absolute(config_.aux_path).wstring()));
     }
-    if (!config_.scheme_path.empty() && std::filesystem::exists(config_.scheme_path)) {
+    if (!config_.scheme_path.empty()) {
         CopyUtf8Field(shared_->scheme_path, sizeof(shared_->scheme_path),
                       WideToUtf8(std::filesystem::absolute(config_.scheme_path).wstring()));
     }
@@ -307,10 +296,19 @@ bool HostRuntime::FullPinyinBridge() const {
     return config_.full_pinyin_bridge;
 }
 
-void HostRuntime::TriggerReload() {
+bool HostRuntime::TriggerReload() {
+    auto profile = LoadProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    if (!profile) return false;
+    if (scheme_.full_pinyin_bridge != profile->scheme.full_pinyin_bridge)
+        config_.full_pinyin_bridge = profile->scheme.full_pinyin_bridge;
+    scheme_ = std::move(profile->scheme);
+    semicolon_apostrophe_ = scheme_.enable_semicolon_apostrophe;
+    tab_page_down_ = scheme_.tab_page_down;
+    ResetRaw();
     if (shared_) {
         shared_->reload_seq.fetch_add(1u, std::memory_order_acq_rel);
     }
+    return true;
 }
 
 std::uint32_t HostRuntime::HookStatusCode() const {

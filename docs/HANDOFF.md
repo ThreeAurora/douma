@@ -72,7 +72,7 @@
 
 | 入口 | 职责和边界 |
 |---|---|
-| [CodeTable](../src/core/code_table.h) · [导入](../src/core/import.cpp) | UTF-8 普通带权码表、手心/百度/搜狗短语、Rime 数据段。保留位次和顺序。Rime 依赖与脚本未解析，UTF-16 由平台转码 |
+| [CodeTable](../src/core/code_table.h) · [导入](../src/core/import.cpp) | UTF-8 普通带权码表、手心/百度/搜狗短语、Rime 数据段。保留位次和顺序。Rime 依赖与脚本未解析，带 BOM 的 UTF-16 由核心解码。两端通过 [Profile](../src/core/profile.h) 加载方案并按编码覆盖自定义词条 |
 | [Scheme](../src/core/scheme.h) · [双拼](../src/core/shuangpin.h) | 默认简单鹤，另有 GenericTableScheme。原码与发给宿主的码必须分开。别名和全拼转换只执行一次 |
 | [CandidatePipeline](../src/core/pipeline.cpp) | Evaluate 默认计算固定窗口插入计划。辅助码和单字先过滤再裁剪。只有同一轮、同前缀的四码候选可供五码复用 |
 | [Engine](../src/core/engine.cpp) | Compose 使用展开模式，长码可分页，短码仍守方案上限。原生首选可留在首页，重复原生条目保留各自下标。换词库时新建引擎和会话 |

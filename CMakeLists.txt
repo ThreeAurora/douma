@@ -7,6 +7,7 @@ add_library(douma_core STATIC
     src/core/code_table.cpp
     src/core/engine.cpp
     src/core/import.cpp
+    src/core/profile.cpp
     src/core/pipeline.cpp
     src/core/scheme.cpp
     src/core/session.cpp
