@@ -49,19 +49,33 @@ InsertionPlan CandidatePipeline::Evaluate(const PipelineRequest& request) const 
     const bool aux = scheme_.aux_enabled && request.code.size() - 1 == scheme_.aux_base_len;
     const bool single = request.single_char_mode &&
                         request.code.size() == scheme_.single_char_code_len;
+    // Borrow from the immutable table until each accepted item is copied into the plan.
+    std::string_view base = request.code;
+    if (aux) base.remove_suffix(1);
+    const auto budget = aux || single ? table_.size() : limit;
+    const auto words = table_.MatchViews(base, budget, aliases_, scheme_.alias_exclude_abbreviated);
     std::vector<CandidateItem> matches;
+    matches.reserve(aux || single ? std::min<std::size_t>(words.size(), 16) : words.size());
     std::unordered_set<std::string> seen;
-    auto add = [&](const std::string& text, std::uint8_t source, std::uint32_t rank) {
+    auto add = [&](std::string_view text, std::uint8_t source, std::uint32_t rank) {
         const auto length = common::Utf8CharLength(text);
         if (text.empty() || (aux && length != scheme_.aux_word_char_len) ||
-            (single && source <= 1 && length > 1) || !seen.insert(text).second) return;
-        matches.push_back({text, source, static_cast<std::uint16_t>(length), rank});
+            (single && source <= 1 && length > 1)) return;
+        // Normal matches are already unique. Auxiliary mode merges several
+        // independent sources, including temporary UnifiedIndex results.
+        if (aux) {
+            constexpr std::size_t small = 16;
+            if (matches.size() < small) {
+                for (const auto& item : matches) if (item.text == text) return;
+            } else {
+                if (seen.empty()) {
+                    for (const auto& item : matches) seen.insert(item.text);
+                }
+                if (!seen.emplace(text).second) return;
+            }
+        }
+        matches.push_back({std::string(text), source, static_cast<std::uint16_t>(length), rank});
     };
-
-    // Look past the visible window before filtering. Keep the short-code fast path.
-    const auto base = aux ? request.code.substr(0, scheme_.aux_base_len) : request.code;
-    const auto budget = aux || single ? table_.size() : limit;
-    const auto words = table_.Matches(base, budget, aliases_, scheme_.alias_exclude_abbreviated);
     if (!aux) {
         for (const auto& word : words) add(word, 0, 0);
     } else {

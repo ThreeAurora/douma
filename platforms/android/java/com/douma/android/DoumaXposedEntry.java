@@ -1223,7 +1223,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 if (aux == null) aux = readBuiltinAsset("assets/douma/aux1.tsv");
             }
 
-            long[] report = new long[2];
+            long[] report = new long[3];
             DoumaCore existing = core;
             if (existing != null) {
                 if (!existing.reload(table, aux, rules, custom, report)) {
@@ -1233,14 +1233,16 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 }
                 existing.setSingleCharMode(newSingleChar);
             } else {
-                core = new DoumaCore(table, aux, rules, custom, pageSize, newSingleChar, report);
+                String cachePath = hostDataDir == null || hostDataDir.isEmpty() ? null
+                        : new File(hostDataDir, "cache/douma/dictionary.bin").getAbsolutePath();
+                core = new DoumaCore(table, aux, rules, custom, pageSize, newSingleChar, report, cachePath);
             }
             enabled = newEnabled;
             singleCharMode = newSingleChar;
             loadedStamp = stamp;
             Log.i(TAG, "Loaded profile " + (files.tableDir == null ? "builtin" : files.tableDir)
                     + " custom=" + files.customDir
-                    + ": accepted=" + report[0] + " skipped=" + report[1]);
+                    + ": accepted=" + report[0] + " skipped=" + report[1] + " cacheHit=" + report[2]);
         } catch (Throwable t) {
             Log.e(TAG, "Failed to load code table", t);
         }

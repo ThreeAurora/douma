@@ -15,7 +15,8 @@ struct Profile {
 
 std::optional<Profile> ReadProfile(std::istream& table, std::istream* aux,
                                    std::istream* scheme, std::istream* custom,
-                                   ImportReport* report = nullptr);
+                                   ImportReport* report = nullptr,
+                                   const std::filesystem::path& cache = {});
 std::optional<Profile> LoadProfile(const std::filesystem::path& table,
                                    const std::filesystem::path& aux,
                                    const std::filesystem::path& scheme);

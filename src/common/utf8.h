@@ -43,14 +43,14 @@ inline void StripUtf8Bom(std::string& line) {
     }
 }
 
-inline std::vector<char32_t> DecodeUtf8Codepoints(std::string_view text) {
-    std::vector<char32_t> out;
-    out.reserve(text.size());
+// A false callback result stops decoding without allocating a codepoint vector.
+template<class Visitor>
+inline void VisitUtf8(std::string_view text, Visitor visit) {
     std::size_t i = 0;
     while (i < text.size()) {
         const unsigned char c0 = static_cast<unsigned char>(text[i]);
         if (c0 < 0x80u) {
-            out.push_back(static_cast<char32_t>(c0));
+            if (!visit(static_cast<char32_t>(c0))) return;
             ++i;
         } else if ((c0 & 0xE0u) == 0xC0u && i + 1 < text.size()) {
             const unsigned char c1 = static_cast<unsigned char>(text[i + 1]);
@@ -58,7 +58,7 @@ inline std::vector<char32_t> DecodeUtf8Codepoints(std::string_view text) {
                 const char32_t cp =
                     ((static_cast<char32_t>(c0 & 0x1Fu) << 6) |
                      static_cast<char32_t>(c1 & 0x3Fu));
-                out.push_back(cp);
+                if (!visit(cp)) return;
                 i += 2;
             } else {
                 ++i;
@@ -71,7 +71,7 @@ inline std::vector<char32_t> DecodeUtf8Codepoints(std::string_view text) {
                     ((static_cast<char32_t>(c0 & 0x0Fu) << 12) |
                      (static_cast<char32_t>(c1 & 0x3Fu) << 6) |
                      static_cast<char32_t>(c2 & 0x3Fu));
-                out.push_back(cp);
+                if (!visit(cp)) return;
                 i += 3;
             } else {
                 ++i;
@@ -87,7 +87,7 @@ inline std::vector<char32_t> DecodeUtf8Codepoints(std::string_view text) {
                      (static_cast<char32_t>(c1 & 0x3Fu) << 12) |
                      (static_cast<char32_t>(c2 & 0x3Fu) << 6) |
                      static_cast<char32_t>(c3 & 0x3Fu));
-                out.push_back(cp);
+                if (!visit(cp)) return;
                 i += 4;
             } else {
                 ++i;
@@ -96,6 +96,15 @@ inline std::vector<char32_t> DecodeUtf8Codepoints(std::string_view text) {
             ++i;
         }
     }
+}
+
+inline std::vector<char32_t> DecodeUtf8Codepoints(std::string_view text) {
+    std::vector<char32_t> out;
+    out.reserve(text.size());
+    VisitUtf8(text, [&](char32_t cp) {
+        out.push_back(cp);
+        return true;
+    });
     return out;
 }
 

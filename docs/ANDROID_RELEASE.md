@@ -71,7 +71,7 @@
 自定义词条单独查找，外部优先于私有，只加载一份。即使使用私有或内置基础码表，也可只在外部目录放词条文件。设备设置 `config.properties` 仍以私有目录的同名键为准。
 
 支持文件：
-- `code_table.txt`（个人码表，支持标准 TSV、手心/百度、搜狗、Rime `.dict.yaml`）
+- `code_table.txt`（个人码表，支持标准 TSV、手心/百度、搜狗、Rime `.dict.yaml`、空格分隔的词码表和一码多候选 TSV）
 - `custom_entries.txt`（按完整编码覆盖基础词条）
 - `aux1.tsv`（五码辅助码表）
 - `scheme.ini`（方案规则覆盖）
@@ -81,6 +81,8 @@
   single_char=false
   page_size=24
   ```
+
+基础码表缓存保存在豆包私有目录 `cache/douma/dictionary.bin`，清理缓存后会自动重建。加载日志中 `cacheHit=1` 表示命中，`accepted` 统计展开后的基础词条数。
 
 在候选栏空闲/清空组码时，模块每 5 秒检查一次上述文件的时间戳与大小变化，检测到修改即自动热重载，无需重启手机或强停豆包。
 

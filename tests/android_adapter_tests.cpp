@@ -1,5 +1,7 @@
 #include "android_adapter.h"
 
+#include <chrono>
+#include <filesystem>
 #include <cstdlib>
 #include <iostream>
 
@@ -98,6 +100,25 @@ int main() {
     CHECK(adapter.ApplyNativeSnapshot(adapter.UpdateComposition("xo"), {{"原生"}}));
     CHECK(adapter.host_code() == "xo");
     CHECK(adapter.Page().items.size() == 1 && adapter.Page().items[0].text == "原生");
+
+    // A change to personal entries must take effect even on a base cache hit.
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("douma-android-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));
+    const auto cache = dir / "dictionary.bin";
+    const auto reload = [&](const std::string& entries) {
+        return adapter.ReloadEngine(AndroidAdapter::BuildEngineFromText(
+            "ji\t𠮷 吉\n", "", "preset=generic", &summary, entries, cache));
+    };
+    CHECK(reload("ji 个人") && !summary.cache_hit && summary.accepted == 2);
+    CHECK(reload("ji 新词") && summary.cache_hit);
+    CHECK(adapter.ApplyNativeSnapshot(adapter.UpdateComposition("ji"), {}));
+    CHECK(adapter.Page().items.at(0).text == "新词");
+    CHECK(reload("") && summary.cache_hit);
+    CHECK(adapter.ApplyNativeSnapshot(adapter.UpdateComposition("ji"), {}));
+    CHECK(adapter.Page().items.at(0).text == "𠮷" && adapter.Page().items.at(1).text == "吉");
+    CHECK(fs::remove(cache) && fs::remove(dir));
 
     return 0;
 }

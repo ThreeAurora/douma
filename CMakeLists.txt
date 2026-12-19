@@ -7,6 +7,8 @@ add_library(douma_core STATIC
     src/core/code_table.cpp
     src/core/engine.cpp
     src/core/import.cpp
+    src/core/table_cache.cpp
+    src/core/packed_table.cpp
     src/core/profile.cpp
     src/core/pipeline.cpp
     src/core/scheme.cpp
@@ -123,6 +125,8 @@ endif()
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_executable(lookup_bench EXCLUDE_FROM_ALL benchmarks/lookup.cpp)
     target_link_libraries(lookup_bench PRIVATE douma::core)
+    add_executable(compose_bench EXCLUDE_FROM_ALL benchmarks/compose.cpp)
+    target_link_libraries(compose_bench PRIVATE douma::core)
     add_executable(compose_diff EXCLUDE_FROM_ALL benchmarks/compose_diff.cpp)
     target_link_libraries(compose_diff PRIVATE douma::core)
     if(BUILD_TESTING)

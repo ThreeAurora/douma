@@ -50,6 +50,14 @@ jstring ToJString(JNIEnv* env, const std::string& s) {
     return env->NewString(units.data(), static_cast<jsize>(units.size()));
 }
 
+void WriteReport(JNIEnv* env, jlongArray out, const ImportSummary& report) {
+    if (!out) return;
+    const auto length = env->GetArrayLength(out);
+    const jlong values[] = {static_cast<jlong>(report.accepted), static_cast<jlong>(report.skipped),
+                            report.cache_hit ? 1 : 0};
+    if (length >= 2) env->SetLongArrayRegion(out, 0, length >= 3 ? 3 : 2, values);
+}
+
 AndroidAdapter* FromHandle(jlong handle) {
     return reinterpret_cast<AndroidAdapter*>(static_cast<std::uintptr_t>(handle));
 }
@@ -60,16 +68,13 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL Java_com_douma_android_DoumaCore_nativeCreate(
     JNIEnv* env, jclass, jbyteArray table, jbyteArray aux, jbyteArray rules, jbyteArray custom,
-    jint page_size, jboolean single_char, jlongArray out_report) {
+    jint page_size, jboolean single_char, jlongArray out_report, jstring cache_path) {
     ImportSummary summary{};
     auto engine = AndroidAdapter::BuildEngineFromText(
         FromBytes(env, table), FromBytes(env, aux), FromBytes(env, rules),
-        &summary, FromBytes(env, custom));
+        &summary, FromBytes(env, custom), FromJString(env, cache_path));
 
-    if (out_report && env->GetArrayLength(out_report) >= 2) {
-        jlong vals[2] = {static_cast<jlong>(summary.accepted), static_cast<jlong>(summary.skipped)};
-        env->SetLongArrayRegion(out_report, 0, 2, vals);
-    }
+    WriteReport(env, out_report, summary);
     if (!engine) return 0;
 
     auto* adapter = new AndroidAdapter(std::move(engine),
@@ -85,17 +90,14 @@ JNIEXPORT void JNICALL Java_com_douma_android_DoumaCore_nativeDestroy(
 
 JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_nativeReload(
     JNIEnv* env, jclass, jlong handle, jbyteArray table, jbyteArray aux,
-    jbyteArray rules, jbyteArray custom, jlongArray out_report) {
+    jbyteArray rules, jbyteArray custom, jlongArray out_report, jstring cache_path) {
     auto* adapter = FromHandle(handle);
     if (!adapter) return JNI_FALSE;
     ImportSummary summary{};
     auto engine = AndroidAdapter::BuildEngineFromText(
         FromBytes(env, table), FromBytes(env, aux), FromBytes(env, rules),
-        &summary, FromBytes(env, custom));
-    if (out_report && env->GetArrayLength(out_report) >= 2) {
-        jlong vals[2] = {static_cast<jlong>(summary.accepted), static_cast<jlong>(summary.skipped)};
-        env->SetLongArrayRegion(out_report, 0, 2, vals);
-    }
+        &summary, FromBytes(env, custom), FromJString(env, cache_path));
+    WriteReport(env, out_report, summary);
     return (engine && adapter->ReloadEngine(std::move(engine))) ? JNI_TRUE : JNI_FALSE;
 }
 

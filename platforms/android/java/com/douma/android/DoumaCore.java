@@ -156,6 +156,7 @@ public final class DoumaCore implements AutoCloseable {
 
     private long handle;
     private final int pageSize;
+    private final String cachePath;
 
     public DoumaCore(String tableUtf8, String auxUtf8, String schemeIniUtf8,
                      int pageSize, boolean singleChar, long[] outReport) {
@@ -168,10 +169,16 @@ public final class DoumaCore implements AutoCloseable {
 
     DoumaCore(byte[] table, byte[] aux, byte[] rules, byte[] custom,
               int pageSize, boolean singleChar, long[] outReport) {
+        this(table, aux, rules, custom, pageSize, singleChar, outReport, null);
+    }
+
+    DoumaCore(byte[] table, byte[] aux, byte[] rules, byte[] custom,
+              int pageSize, boolean singleChar, long[] outReport, String cachePath) {
         ensureNativeLoaded();
+        this.cachePath = cachePath;
         this.pageSize = pageSize > 0 ? pageSize : 9;
         this.handle = nativeCreate(table, aux, rules, custom,
-                this.pageSize, singleChar, outReport);
+                this.pageSize, singleChar, outReport, cachePath);
         if (this.handle == 0) {
             throw new IllegalArgumentException("Failed to load Douma code table");
         }
@@ -183,7 +190,7 @@ public final class DoumaCore implements AutoCloseable {
     }
 
     synchronized boolean reload(byte[] table, byte[] aux, byte[] rules, byte[] custom, long[] outReport) {
-        return handle != 0 && nativeReload(handle, table, aux, rules, custom, outReport);
+        return handle != 0 && nativeReload(handle, table, aux, rules, custom, outReport, cachePath);
     }
 
     public synchronized void setSingleCharMode(boolean singleChar) {
@@ -236,10 +243,10 @@ public final class DoumaCore implements AutoCloseable {
     }
 
     private static native long nativeCreate(byte[] table, byte[] aux,
-            byte[] rules, byte[] custom, int pageSize, boolean singleChar, long[] outReport);
+            byte[] rules, byte[] custom, int pageSize, boolean singleChar, long[] outReport, String cachePath);
     private static native void nativeDestroy(long handle);
     private static native boolean nativeReload(long handle, byte[] table, byte[] aux,
-            byte[] rules, byte[] custom, long[] outReport);
+            byte[] rules, byte[] custom, long[] outReport, String cachePath);
     private static native void nativeSetSingleChar(long handle, boolean singleChar);
     private static native long nativeUpdateComposition(long handle, String rawOrComp);
     private static native void nativeReset(long handle);

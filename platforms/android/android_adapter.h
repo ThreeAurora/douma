@@ -39,7 +39,8 @@ public:
         const std::string& aux_utf8,
         const std::string& scheme_ini_utf8,
         ImportSummary* report_out = nullptr,
-        const std::string& custom = {});
+        const std::string& custom = {},
+        const std::filesystem::path& cache = {});
 
     // Replace active engine atomically and reset current composition.
     bool ReloadEngine(std::shared_ptr<const core::Engine> engine);

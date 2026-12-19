@@ -28,8 +28,8 @@ public:
     std::string MapFullCode(std::string_view code) const;
 
     // Generate original code followed by all derived alias combinations within [min_len, max_len].
-    // Always returns at least {code} when code is non-empty.
-    std::vector<std::string> ExpandVariants(std::string_view code) const;
+    // If only_if_mapped is true, skip allocating the singleton on an unchanged code.
+    std::vector<std::string> ExpandVariants(std::string_view code, bool only_if_mapped = false) const;
 
 private:
     std::vector<PairAlias> rules_;

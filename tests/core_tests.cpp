@@ -216,11 +216,108 @@ void TestProfileImport() {
     EXPECT(table.Lookup("a", 1).at(0) == "甲" && table.Lookup("z", 1).at(0) == "末");
 }
 
+void TestRawFormats() {
+    CodeTable table;
+    std::istringstream reversed("# 小鹤原表\ninvalid\n中国  Vgrf\n中国人 vgrfrf\n重国 vgrf\n");
+    auto report = table.Import(reversed);
+    EXPECT(report.format == ImportFormat::Rime && report.accepted == 3 && report.skipped == 1);
+    EXPECT(table.Lookup("vgrf", 3) == std::vector<std::string>({"中国", "重国", "中国人"}));
+
+    std::istringstream mixed("中国 vgrf\nEnglish\teng\nab\t甲 乙\n");
+    EXPECT(table.Import(mixed).accepted == 4);
+    EXPECT(table.Lookup("eng", 1).at(0) == "English");
+    EXPECT(table.Lookup("ab", 2) == std::vector<std::string>({"甲", "乙"}));
+
+    std::istringstream list("ab\t甲  乙 𠮷\nab\t高\t8\ncd\tHello world\n"
+                            "ef\t保留 空格\t10\ngh 示例 文本\nij\t原词 -5\n");
+    report = table.Import(list);
+    EXPECT(report.accepted == 8 && report.skipped == 0);
+    EXPECT(table.Lookup("ab", 9) == std::vector<std::string>({"高", "甲", "乙", "𠮷"}));
+    EXPECT(table.Lookup("cd", 1).at(0) == "Hello world");
+    EXPECT(table.Lookup("ef", 1).at(0) == "保留 空格");
+    EXPECT(table.Lookup("gh", 1).at(0) == "示例 文本");
+    EXPECT(table.Lookup("ij", 1).at(0) == "原词");
+    std::istringstream literal("ab\t单个 词条\n");
+    EXPECT(table.ApplyOverrides(literal));
+    EXPECT(table.Lookup("ab", 3) == std::vector<std::string>({"单个 词条"}));
+    std::istringstream rime("---\nname: test\n...\n中国\tv g rf\t10\n中华\tv g rf\t99\n");
+    EXPECT(table.Import(rime).accepted == 2);
+    EXPECT(table.Lookup("vgrf", 2) == std::vector<std::string>({"中国", "中华"}));
+}
+
+void TestFourLetterRanges() {
+    CodeTable table;
+    std::ostringstream source;
+    source << "aaaa 首\nabc; 特殊\nabcde 长 99\nabcd 原 1\nabcd 次 1\n"
+              "abcd 原 0\nabcde 同 1\nabcdf 续 10\nabczz 长尾\n"
+              "abcx 甲乙\nabcx 甲乙\nabcx 一\nabcx 甲丙\n"
+              "abcz! 符号\nzzzz 末\n";
+    for (int i = 0; i < 50; ++i) source << "wide 词" << i << ' ' << i << '\n';
+    std::istringstream input(source.str());
+    EXPECT(table.LoadFromStream(input));
+    EXPECT(table.Lookup("aaaa", 1).at(0) == "首");
+    EXPECT(table.Lookup("zzzz", 9).at(0) == "末");
+    EXPECT(table.Lookup("zzzy", 9).empty() && table.Lookup("abca", 3).empty());
+    EXPECT(table.Lookup("abc;", 9).at(0) == "特殊");
+    EXPECT(table.Lookup("abcd", 9) == std::vector<std::string>({"原", "次", "长", "续", "同"}));
+    EXPECT(table.Lookup("abcd", 3) == std::vector<std::string>({"原", "次", "长"}));
+    EXPECT(table.Lookup("abcde", 3) == std::vector<std::string>({"长", "同"}));
+    EXPECT(table.Lookup("abcz", 3) == std::vector<std::string>({"长尾", "符号"}));
+    EXPECT(table.Lookup("abcx", 9, true) == std::vector<std::string>({"甲乙", "甲丙"}));
+    EXPECT(table.Lookup("abcx", 9) == std::vector<std::string>({"甲乙", "一", "甲丙"}));
+    EXPECT(table.Lookup("wide", 100).size() == 50 && table.Lookup("wide", 1).at(0) == "词49");
+    auto copy = table;
+    std::istringstream changes("abcd 新词\nzzza 另\n");
+    EXPECT(table.ApplyOverrides(changes));
+    EXPECT(copy.Lookup("abcd", 1).at(0) == "原");
+    EXPECT(table.Lookup("abcd", 3) == std::vector<std::string>({"新词", "长", "续"}));
+    EXPECT(table.Lookup("zzza", 9).at(0) == "另");
+}
+
+void TestTableCache(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    auto cache = dir / "dictionary.bin";
+    std::string source = "invalid\nab\t甲 乙\naa 首 -2147483648\nab 高 2147483647\nac 尾 -1\n";
+    CodeTable table;
+    auto load = [&] {
+        std::istringstream input(source);
+        return table.ImportCached(input, cache);
+    };
+    const auto first = load();
+    EXPECT(first.accepted == 5 && first.skipped == 1 && !first.cache_hit);
+    EXPECT(fs::is_regular_file(cache));
+    auto short_list = table.Lookup("a", 3);
+    auto full_list = table.Lookup("a", 10);
+    EXPECT(full_list == std::vector<std::string>({"高", "甲", "乙", "尾", "首"}));
+    const auto second = load();
+    EXPECT(second.cache_hit && second.format == first.format && second.skipped == first.skipped);
+    EXPECT(table.Lookup("a", 3) == short_list && table.Lookup("a", 10) == full_list);
+
+    source.replace(source.find("甲"), std::string("甲").size(), "新");
+    EXPECT(!load().cache_hit && load().cache_hit);
+    EXPECT(table.Lookup("ab", 3).at(1) == "新");
+    std::fstream(cache, std::ios::in | std::ios::out | std::ios::binary).seekp(32).put('X');
+    EXPECT(!load().cache_hit && load().cache_hit);
+    std::fstream(cache, std::ios::in | std::ios::out | std::ios::binary).seekp(100).put('X');
+    EXPECT(!load().cache_hit && load().cache_hit);
+    fs::resize_file(cache, 10);
+    EXPECT(!load().cache_hit && load().cache_hit);
+    EXPECT(table.Lookup("ab", 3).at(1) == "新");
+
+    std::istringstream invalid("broken");
+    EXPECT(!table.ImportCached(invalid, cache).accepted);
+    EXPECT(table.Lookup("ab", 3).at(1) == "新" && load().cache_hit);
+    std::istringstream blocked(source);
+    EXPECT(table.ImportCached(blocked, cache / "not-a-directory").accepted == first.accepted);
+    EXPECT(fs::remove(cache));
+}
+
 void TestDictionaryFiles() {
     namespace fs = std::filesystem;
     const auto dir = fs::temp_directory_path() /
         ("douma-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     EXPECT(fs::create_directory(dir));
+    TestTableCache(dir);
     const auto path = dir / "table.txt";
     CodeTable table;
     EXPECT(!table.NeedsReload(path));
@@ -275,6 +372,8 @@ void TestDictionaryFiles() {
     std::ofstream(rules) << "preset=unknown\n";
     EXPECT(!LoadProfile(path, {}, rules));
     EXPECT(fs::remove(rules) && fs::remove(path));
+    EXPECT(fs::remove(dir / "cache" / "dictionary.bin"));
+    EXPECT(fs::remove(dir / "cache"));
     EXPECT(fs::remove(dir));
 }
 
@@ -525,6 +624,8 @@ int main() {
     TestCodeTableAndAliasExcludesAbbreviated();
     TestShortCache();
     TestProfileImport();
+    TestRawFormats();
+    TestFourLetterRanges();
     TestDictionaryFiles();
     TestPipelineRules();
     TestShuangpinAbbreviatedSentenceBridge();

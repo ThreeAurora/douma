@@ -1,24 +1,18 @@
 #include "core/code_table.h"
+#include "core/packed_table.h"
 
 #include "common/utf8.h"
 
 #include <algorithm>
 #include <fstream>
-#include <limits>
 #include <unordered_set>
 #include <system_error>
 
 namespace douma::core {
 namespace {
 
-bool HasPrefix(std::string_view value, std::string_view prefix) {
-    return value.size() >= prefix.size() && value.substr(0, prefix.size()) == prefix;
-}
-
 constexpr std::size_t kAlphabet = 26;
-constexpr std::size_t kCacheDepth = 3;
-constexpr std::size_t kSlots = kAlphabet + kAlphabet * kAlphabet +
-                               kAlphabet * kAlphabet * kAlphabet;
+constexpr std::size_t kSlots = PackedTable::kSlots;
 
 // Bijective base 26 gives disjoint, contiguous ranges for a..z, aa..zz, aaa..zzz.
 std::size_t ShortSlot(std::string_view code) {
@@ -30,52 +24,10 @@ std::size_t ShortSlot(std::string_view code) {
     return id - 1;
 }
 
-bool FullSpelling(const TableEntry& entry) {
-    return entry.code.size() == common::Utf8CharLength(entry.text) * 2;
-}
-
-// Both entries already match the prefix, so length alone identifies exact hits.
-bool RanksBefore(const TableEntry& a, const TableEntry& b, std::size_t length) {
-    const bool exact_a = a.code.size() == length;
-    const bool exact_b = b.code.size() == length;
-    if (exact_a != exact_b) return exact_a;
-    if (a.weight != b.weight) return a.weight > b.weight;
-    return a.order < b.order;
-}
-
 }  // namespace
 
-CodeTable::ShortCache CodeTable::BuildShortCache(const std::vector<TableEntry>& entries) {
-    if (entries.empty() || entries.size() > std::numeric_limits<std::uint32_t>::max()) return {};
-    ShortCache cache(kSlots);
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        const auto& entry = entries[i];
-        const bool full = FullSpelling(entry);
-        for (std::size_t n = 1; n <= kCacheDepth && n <= entry.code.size(); ++n) {
-            const auto slot = ShortSlot(std::string_view(entry.code).substr(0, n));
-            if (slot == kSlots) break;
-            auto insert = [&](TopThree& top) {
-                if (top.back() && !RanksBefore(entry, entries[top.back() - 1], n)) return;
-                // Remove any lower-ranked duplicate before inserting the new best.
-                auto end = top.end();
-                for (auto it = top.begin(); it != top.end() && *it; ++it) {
-                    const auto& old = entries[*it - 1];
-                    if (old.text != entry.text) continue;
-                    if (!RanksBefore(entry, old, n)) return;
-                    end = it + 1;
-                    break;
-                }
-                auto pos = top.begin();
-                while (pos != end - 1 && *pos && RanksBefore(entries[*pos - 1], entry, n)) ++pos;
-                std::move_backward(pos, end - 1, end);
-                *pos = static_cast<std::uint32_t>(i + 1);
-            };
-            insert(cache[slot][0]);
-            if (full) insert(cache[slot][1]);
-        }
-    }
-    return cache;
-}
+std::size_t CodeTable::size() const { return data_ ? data_->count : 0; }
+std::size_t CodeTable::packed_bytes() const { return data_ ? data_->bytes.size() : 0; }
 
 void CodeTable::Install(std::vector<TableEntry> loaded) {
     std::stable_sort(loaded.begin(), loaded.end(),
@@ -89,8 +41,14 @@ void CodeTable::Install(std::vector<TableEntry> loaded) {
                          return left.order < right.order;
                      });
 
-    short_cache_ = BuildShortCache(loaded);
-    entries_ = std::move(loaded);
+    std::vector<PackedTable::Entry> views;
+    views.reserve(loaded.size());
+    for (const auto& e : loaded) views.push_back({e.code, e.text, e.weight, e.order});
+    Publish(PackedTable::Build(views));
+}
+
+void CodeTable::Publish(std::shared_ptr<const PackedTable> data) {
+    data_ = std::move(data);
     loaded_ = true;
     last_write_time_ = {};
     last_file_size_ = 0;
@@ -131,77 +89,91 @@ bool CodeTable::NeedsReload(const std::filesystem::path& path) const {
 
 std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t limit,
                                            bool exclude_abbreviated) const {
-    if (code.empty() || limit == 0 || entries_.empty()) {
-        return {};
-    }
+    return LookupImpl<std::string>(code, limit, exclude_abbreviated);
+}
 
-    if (limit <= 3 && code.size() <= kCacheDepth) {
+template<class Word>
+std::vector<Word> CodeTable::LookupImpl(std::string_view code, std::size_t limit,
+                                         bool exclude_abbreviated) const {
+    if (code.empty() || !limit || !data_) return {};
+    const auto& table = *data_;
+    if (limit <= 3 && code.size() <= 3) {
         const auto slot = ShortSlot(code);
-        if (slot < short_cache_.size()) {
-            const auto& top = short_cache_[slot][exclude_abbreviated];
-            std::vector<std::string> result;
-            if (!top[0]) return result;
+        if (slot < PackedTable::kSlots) {
+            const auto top = table.Short(slot, exclude_abbreviated);
+            if (!top[0]) return {};
+            std::vector<Word> result;
             result.reserve(limit);
             for (std::size_t i = 0; i < limit && top[i]; ++i)
-                result.push_back(entries_[top[i] - 1].text);
+                result.emplace_back(table.Text(top[i] - 1));
             return result;
         }
     }
 
-    const auto begin = std::lower_bound(
-        entries_.begin(), entries_.end(), code,
-        [](const TableEntry& entry, std::string_view value) { return entry.code < value; });
-    const auto eligible = [&](const TableEntry& entry) {
-        return !exclude_abbreviated || FullSpelling(entry);
-    };
-    const auto ranks_before = [&](const TableEntry* a, const TableEntry* b) {
-        return RanksBefore(*a, *b, code.size());
-    };
-
-    std::vector<const TableEntry*> matches;
-    if (limit <= 3) {
-        // The keyboard hook only needs the first three distinct texts. Keep
-        // that ranked set while scanning, even for a large one-letter prefix.
-        matches.reserve(limit);
-        for (auto it = begin; it != entries_.end() && HasPrefix(it->code, code); ++it) {
-            if (!eligible(*it) ||
-                (matches.size() == limit && !ranks_before(&*it, matches.back()))) {
-                continue;
+    using Id = PackedTable::Id;
+    Id begin = 0, end = static_cast<Id>(table.count);
+    if (code.size() >= 4) {
+        auto range = table.Four(code);
+        begin = range.begin;
+        end = range.end;
+        if (begin == end) return {};
+        // Only exact matches: rows already have weight/order priority. Avoid
+        // sorting and hash allocations for small groups, including aux lookups.
+        if (code.size() == 4 && end - begin <= 32 &&
+            table.Code(begin) == code && table.Code(end - 1) == code) {
+            std::vector<Word> out;
+            out.reserve(std::min<std::size_t>(limit, end - begin));
+            for (auto i = begin; i < end; ++i) {
+                const auto text = table.Text(i);
+                if (exclude_abbreviated && common::Utf8CharLength(text) != 2) continue;
+                if (std::find(out.begin(), out.end(), text) == out.end()) out.emplace_back(text);
+                if (out.size() == limit) break;
             }
-            const auto duplicate =
-                std::find_if(matches.begin(), matches.end(),
-                             [&](const TableEntry* entry) { return entry->text == it->text; });
-            if (duplicate != matches.end()) {
-                if (!ranks_before(&*it, *duplicate)) {
-                    continue;
-                }
-                matches.erase(duplicate);
-            } else if (matches.size() == limit) {
-                matches.pop_back();
-            }
-            matches.insert(std::lower_bound(matches.begin(), matches.end(), &*it, ranks_before),
-                           &*it);
+            return out;
         }
-    } else {
-        for (auto it = begin; it != entries_.end() && HasPrefix(it->code, code); ++it) {
-            if (eligible(*it)) {
-                matches.push_back(&*it);
-            }
-        }
-        std::stable_sort(matches.begin(), matches.end(), ranks_before);
+    }
+    auto high = end;
+    while (begin < high) {
+        const auto mid = begin + (high - begin) / 2;
+        if (table.Code(mid) < code) begin = mid + 1;
+        else high = mid;
     }
 
-    std::vector<std::string> output;
+    // Keep the scratch space proportional to 32-bit row ids even for a
+    // generic scheme requesting all completions of a one-letter prefix.
+    auto before = [&](Id left, Id right) {
+        const auto a = table.Record(left), b = table.Record(right);
+        const bool exact_a = a.text - a.code == code.size();
+        const bool exact_b = b.text - b.code == code.size();
+        if (exact_a != exact_b) return exact_a;
+        return a.weight != b.weight ? a.weight > b.weight : a.order < b.order;
+    };
+    std::vector<Id> matches;
+    for (auto i = begin; i < end; ++i) {
+        const auto row = table.At(i);
+        if (row.code.substr(0, code.size()) != code) break;
+        if (exclude_abbreviated && row.code.size() != common::Utf8CharLength(row.text) * 2) continue;
+        if (limit > 3) {
+            matches.push_back(i);
+            continue;
+        }
+        if (matches.size() == limit && !before(i, matches.back())) continue;
+        auto duplicate = std::find_if(matches.begin(), matches.end(),
+                                      [&](Id old) { return table.Text(old) == row.text; });
+        if (duplicate != matches.end()) {
+            if (!before(i, *duplicate)) continue;
+            matches.erase(duplicate);
+        } else if (matches.size() == limit) matches.pop_back();
+        matches.insert(std::lower_bound(matches.begin(), matches.end(), i, before), i);
+    }
+    if (limit > 3) std::stable_sort(matches.begin(), matches.end(), before);
+    std::vector<Word> output;
     output.reserve(std::min(limit, matches.size()));
     std::unordered_set<std::string_view> seen;
-    for (const auto* entry : matches) {
-        const auto& text = entry->text;
-        if (limit <= 3 || seen.insert(text).second) {
-            output.push_back(text);
-            if (output.size() == limit) {
-                break;
-            }
-        }
+    for (auto i : matches) {
+        const auto text = table.Text(i);
+        if (limit <= 3 || seen.insert(text).second) output.emplace_back(text);
+        if (output.size() == limit) break;
     }
     return output;
 }
@@ -209,22 +181,29 @@ std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t li
 std::vector<std::string> CodeTable::Matches(std::string_view code, std::size_t limit,
                                             const AliasEngine& aliases,
                                             bool exclude_abbreviated_on_alias) const {
+    auto words = MatchViews(code, limit, aliases, exclude_abbreviated_on_alias);
+    return {words.begin(), words.end()};
+}
+
+std::vector<std::string_view> CodeTable::MatchViews(std::string_view code, std::size_t limit,
+                                                    const AliasEngine& aliases,
+                                                    bool exclude_abbreviated_on_alias) const {
     if (code.empty() || limit == 0) {
         return {};
     }
-    const auto variants = aliases.ExpandVariants(code);
+    const auto variants = aliases.ExpandVariants(code, true);
     if (variants.size() <= 1) {
-        return Lookup(code, limit, false);
+        return LookupImpl<std::string_view>(code, limit, false);
     }
 
-    std::vector<std::vector<std::string>> per_variant;
+    std::vector<std::vector<std::string_view>> per_variant;
     per_variant.reserve(variants.size());
     for (std::size_t index = 0; index < variants.size(); ++index) {
         const bool exclude_abbrev = (index != 0) && exclude_abbreviated_on_alias;
-        per_variant.push_back(Lookup(variants[index], limit, exclude_abbrev));
+        per_variant.push_back(LookupImpl<std::string_view>(variants[index], limit, exclude_abbrev));
     }
 
-    std::vector<std::string> output;
+    std::vector<std::string_view> output;
     output.reserve(std::min<std::size_t>(limit, 32));
     std::unordered_set<std::string_view> seen;
     for (std::size_t rank = 0; output.size() < limit; ++rank) {

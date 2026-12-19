@@ -96,4 +96,39 @@ int main() {
     CHECK(engine.Compose(q).size() == 2);
     q.aux_base.kinds.clear();
     CHECK(engine.Compose(q).size() == 3);
+    // Both sides of the linear/indexed boundary keep the first plain native id.
+    for (const auto count : {16u, 17u, 64u}) {
+        q = Query{};
+        q.current.code = "ofyu";
+        q.current.words.assign(count, "原生");
+        q.current.words[0] = q.current.words[count - 1] = "②";
+        q.current.kinds = {NativeKind::Action};
+        auto merged = engine.Compose(q);
+        CHECK(merged.size() == count + 1);
+        CHECK(merged[1].native_index == count - 1 && merged[2].native_index == 0);
+        q.current.code.clear();
+        CHECK(engine.Compose(q).size() == count);
+    }
+
+    // Auxiliary de-duplication switches to hashing without forgetting the first 16.
+    q = Query{};
+    q.current.code = "uiuic";
+    q.aux_base.code = "uiui";
+    for (char c = 'a'; c <= 'z'; ++c) q.aux_base.words.push_back(std::string("试") + c);
+    q.aux_base.words.push_back("试a");
+    q.aux_base.words.push_back("试z");
+    auto many = engine.Compose(q);
+    CHECK(many.size() == 27 && many.back().text == "试z");
+
+    // Long non-SSO text must survive destruction of the table, aliases and request.
+    const std::string phrase = "这一段文字在词库卸载以后仍然可用";
+    {
+        std::istringstream source("long " + phrase + "\n");
+        CodeTable table;
+        CHECK(table.LoadFromStream(source));
+        Query request;
+        request.current.code = "long";
+        out = Engine(std::move(table)).Compose(request);
+    }
+    CHECK(out.size() == 1 && out[0].text == phrase);
 }

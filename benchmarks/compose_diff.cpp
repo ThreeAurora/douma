@@ -8,6 +8,7 @@
 #include <set>
 using namespace douma::core;
 int main(int argc, char** argv) {
+    if (argc != 3) return 1;
     CodeTable table; AuxTable aux;
     std::ifstream in(argv[1]);
     if (!table.Import(in).accepted || !aux.Load(argv[2])) return 1;

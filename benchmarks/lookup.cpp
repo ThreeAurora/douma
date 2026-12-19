@@ -33,7 +33,35 @@ static void Measure(const CodeTable& table, const Codes& codes, std::size_t limi
               << samples[samples.size() / 2] << ',' << count << '\n';
 }
 
+static int MeasureCache(const char* path) {
+    namespace fs = std::filesystem;
+    using Clock = std::chrono::steady_clock;
+    const auto dir = fs::temp_directory_path() /
+        ("douma-bench-" + std::to_string(Clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(dir)) return 1;
+    const auto cache = dir / "dictionary.bin";
+    std::cout << "iteration,cache_hit,load_ms,packed_bytes,entries\n";
+    bool ok = true;
+    for (int i = 0; i <= 11; ++i) {
+        CodeTable table;
+        const auto start = Clock::now();
+        std::ifstream input(path, std::ios::binary);
+        const auto report = table.ImportCached(input, cache);
+        const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start);
+        std::cout << i << ',' << report.cache_hit << ',' << elapsed.count() << ','
+                  << table.packed_bytes() << ',' << table.size() << '\n';
+        if (!report.accepted || report.cache_hit != (i != 0)) {
+            ok = false;
+            break;
+        }
+    }
+    fs::remove(cache);
+    fs::remove(dir);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[2]) == "--cache") return MeasureCache(argv[1]);
     if (argc == 3 && std::string_view(argv[2]) == "--load") {
         using Clock = std::chrono::steady_clock;
         std::array<double, 11> samples{};
@@ -50,7 +78,7 @@ int main(int argc, char** argv) {
     }
     CodeTable table;
     if ((argc != 2 && argc != 3) || !table.Load(argv[1]) || !table.size()) {
-        std::cerr << "Usage: lookup_bench code_table.txt [candidate_dump|--load]\n";
+        std::cerr << "Usage: lookup_bench code_table.txt [candidate_dump|--load|--cache]\n";
         return 1;
     }
     std::ifstream file(argv[1]);

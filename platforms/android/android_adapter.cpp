@@ -21,9 +21,10 @@ std::shared_ptr<const core::Engine> AndroidAdapter::BuildEngineFromText(
     const std::string& aux_utf8,
     const std::string& scheme_ini_utf8,
     ImportSummary* report_out,
-    const std::string& custom) {
+    const std::string& custom,
+    const std::filesystem::path& cache) {
     std::istringstream table(table_utf8), aux(aux_utf8), rules(scheme_ini_utf8), edits(custom);
-    auto profile = core::ReadProfile(table, &aux, &rules, &edits, report_out);
+    auto profile = core::ReadProfile(table, &aux, &rules, &edits, report_out, cache);
     if (!profile) return nullptr;
     return std::make_shared<core::Engine>(std::move(profile->table), std::move(profile->aux),
                                           std::move(profile->scheme));

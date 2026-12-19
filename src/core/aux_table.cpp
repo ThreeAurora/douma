@@ -80,14 +80,13 @@ bool AuxTable::WordHasAux(std::string_view utf8_word, char aux) const {
     if (!loaded_ || utf8_word.empty()) {
         return false;
     }
-    const auto cps = common::DecodeUtf8Codepoints(utf8_word);
-    for (const char32_t cp : cps) {
+    bool found = false;
+    common::VisitUtf8(utf8_word, [&](char32_t cp) {
         const auto it = map_.find(cp);
-        if (it != map_.end() && it->second.find(aux) != std::string::npos) {
-            return true;
-        }
-    }
-    return false;
+        found = it != map_.end() && it->second.find(aux) != std::string::npos;
+        return !found;
+    });
+    return found;
 }
 
 }  // namespace douma::core

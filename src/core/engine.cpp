@@ -1,8 +1,8 @@
 #include "core/engine.h"
 
 #include <algorithm>
+#include <array>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace douma::core {
 
@@ -32,40 +32,59 @@ std::vector<Choice> Engine::Compose(const Query& query) const {
         request.code.size() == scheme_.aux_base_len + 1 &&
         base.code.size() == scheme_.aux_base_len &&
         request.code.compare(0, scheme_.aux_base_len, base.code) == 0) {
+        request.cached_native_words.reserve(base.words.size());
         for (std::size_t i = 0; i < base.words.size(); ++i)
             if (IsPlain(base, i)) request.cached_native_words.push_back(base.words[i]);
     }
     const CandidatePipeline pipeline(scheme_, table_, &aux_, &index_);
-    const auto plan = pipeline.Evaluate(request);
+    auto plan = pipeline.Evaluate(request);
 
     // Promote a matching plain native item without losing its original selection ID.
     // Native homographs may have distinct actions, so preserve all native slots.
-    std::unordered_map<std::string_view, std::size_t> first;
-    for (std::size_t i = 0; i < native.size(); ++i) {
-        if (IsPlain(current, i)) first.emplace(native[i], i);
-    }
     std::vector<Choice> result;
     result.reserve(native.size() + plan.items.size());
-    std::unordered_set<std::size_t> promoted;
+    if (plan.items.empty()) {
+        for (std::size_t i = 0; i < native.size(); ++i) result.push_back({native[i], i});
+        return result;
+    }
+    constexpr std::size_t small = 16;
+    const bool indexed = native.size() > small;
+    std::unordered_map<std::string_view, std::size_t> first;
+    if (indexed) {
+        first.reserve(native.size());
+        for (std::size_t i = 0; i < native.size(); ++i)
+            if (IsPlain(current, i)) first.emplace(native[i], i);
+    }
+    auto find_native = [&](std::string_view text) {
+        if (indexed) {
+            const auto found = first.find(text);
+            return found == first.end() ? native.size() : found->second;
+        }
+        for (std::size_t j = 0; j < native.size(); ++j)
+            if (IsPlain(current, j) && native[j] == text) return j;
+        return native.size();
+    };
+    std::array<unsigned char, small> local{};
+    std::vector<unsigned char> overflow(indexed ? native.size() : 0);
+    auto* promoted = indexed ? overflow.data() : local.data();
     for (std::size_t i = 0; i <= native.size(); ++i) {
         if (i == plan.insert_index) {
-            for (const auto& item : plan.items) {
+            for (auto& item : plan.items) {
                 if (plan.placeholder_deferred && &item == &plan.items.front()) {
-                    result.push_back({item.text, std::nullopt, true});
+                    result.push_back({std::move(item.text), std::nullopt, true});
                     continue;
                 }
-                const auto found = first.find(item.text);
-                if (found == first.end()) {
-                    result.push_back({item.text, std::nullopt});
-                } else if (found->second >= i) {
-                    promoted.insert(found->second);
-                    result.push_back({item.text, found->second});
+                const auto pos = find_native(item.text);
+                if (pos == native.size()) {
+                    result.push_back({std::move(item.text), std::nullopt});
+                } else if (pos >= i) {
+                    promoted[pos] = 1;
+                    result.push_back({std::move(item.text), pos});
                 }
             }
         }
-        if (i < native.size() && !promoted.count(i)) {
+        if (i < native.size() && !promoted[i])
             result.push_back({native[i], i});
-        }
     }
     // Keep native #1 visible without dropping the overflow from later pages.
     const auto page = query.page_size && query.page_size <= 64 ? query.page_size : 9;

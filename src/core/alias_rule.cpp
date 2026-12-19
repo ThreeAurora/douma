@@ -34,12 +34,12 @@ std::string AliasEngine::MapFullCode(std::string_view code) const {
     return mapped;
 }
 
-std::vector<std::string> AliasEngine::ExpandVariants(std::string_view code) const {
+std::vector<std::string> AliasEngine::ExpandVariants(std::string_view code, bool only_if_mapped) const {
     if (code.empty()) {
         return {};
     }
     std::vector<std::string> variants;
-    variants.emplace_back(code);
+    if (!only_if_mapped) variants.emplace_back(code);
     if (rules_.empty() || code.size() < min_len_ || code.size() > max_len_) {
         return variants;
     }
@@ -49,6 +49,7 @@ std::vector<std::string> AliasEngine::ExpandVariants(std::string_view code) cons
         if (mapped == code[offset + 1]) {
             continue;
         }
+        if (variants.empty()) variants.emplace_back(code);
         const std::size_t count = variants.size();
         for (std::size_t index = 0; index < count; ++index) {
             std::string variant = variants[index];
