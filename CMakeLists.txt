@@ -43,7 +43,10 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
         set_target_properties(douma_service_hook PROPERTIES PREFIX "")
         target_include_directories(douma_service_hook PRIVATE platforms/windows/host)
         target_link_libraries(douma_service_hook PRIVATE douma::core kernel32)
-        if(MINGW)
+        # Zig's Windows GNU driver rejects -static together with -shared ("-femit-implib is
+        # allowed only when building a Windows DLL"); its MinGW C/C++ runtime is already
+        # linked statically for the DLL by default, so only native MinGW needs these flags.
+        if(MINGW AND NOT DOUMA_ZIG_TOOLCHAIN)
             target_link_options(douma_service_hook PRIVATE -static -static-libgcc -static-libstdc++)
         endif()
 

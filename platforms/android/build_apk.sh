@@ -24,6 +24,8 @@ if [[ -z "$BT" || -z "$PLATFORM" ]]; then
 fi
 
 mkdir -p "$BUILD_DIR" "$OUT_DIR"
+# Steps below cd into the build directory, so pin OUT_DIR to an absolute path first.
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
 echo "[1/6] Building libdouma_android.so (arm64-v8a) via NDK"
 cmake -S "$ROOT" -B "$BUILD_DIR/native" -G Ninja \
