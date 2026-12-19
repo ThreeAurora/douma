@@ -6,6 +6,8 @@
 
 > 非字节跳动官方项目。通过挂接豆包输入法进程实现，非公开接口，仅用于学习与个人使用。
 
+[开发路线图](ROADMAP.md) · [豆包官方双端对照与豆码协作分工](docs/PLATFORMS.md) · [首个 Beta 发布说明](docs/RELEASE-v0.1.0-beta.1.md)
+
 ## 两个平台
 
 | | Windows | Android |
