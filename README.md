@@ -1,0 +1,87 @@
+# 豆码 · Douma
+
+**豆包输入法的跨平台自定义码表挂接：Windows + Android，共用一套 C++17 核心。**
+
+在豆包输入法里正常打字，个人码表（默认简单鹤音形）的候选会直接出现在豆包自己的候选栏中，与豆包原生候选、整句、联想、调频共存。电脑上是一个单文件托盘程序（注入 `ImeService`），手机上是 LSPosed / NPatch 模块。
+
+> 非字节跳动官方项目。通过挂接豆包输入法进程实现，非公开接口，仅用于学习与个人使用。
+
+## 两个平台
+
+| | Windows | Android |
+|---|---|---|
+| 宿主 | `Douma.exe` 单文件托盘（内嵌 hook DLL、码表资源、UAC 清单）；另有控制台版 `DoumaHost.exe` | Xposed / LSPosed / NPatch 模块 `Douma-android-arm64.apk`（`libdouma_android.so` + Java 层） |
+| 适配版本 | 豆包输入法 **1.2.0.15**（PE `timestamp 0x6b24ed48`、`SizeOfImage 0x027b8000` 精确匹配，不匹配时安全跳过） | 豆包输入法 **1.5.10** 的 `KeyboardJni` / `InputConnectionWrapper` 布局 |
+| 挂接方式 | 把 `douma_service_hook.dll` 注入 `ImeService.exe`，在 `Engine::UpdateResult` 返回前向 `ranked_result` 插入码表候选 | Hook `KeyboardJni.notifyCandidateBarSnapshot`（改写候选数组及按下标对应的元数据数组）、`onCandidateBarItemButtonUp`、`onFunctionKeyUp`、`DoCommit`、`InputConnectionWrapper.commitText` |
+| 交互 | 托盘菜单：启用/暂停、仅挂接单字、全拼简句模式、开机自启（计划任务）、重新加载码表、打开码表目录、退出（安全卸载） | 点击候选 / 空格 / 提交时把显示槽位映射回原生下标，或把自定义文字替换进 `DoCommit` / `commitText` |
+| 词库 | `%LOCALAPPDATA%\Douma\data\` 下 `code_table.txt`、`aux1.tsv`、`scheme.ini`（已存在则不覆盖，可手改） | `/data/data/com.bytedance.android.doubaoime/files/douma/` 同名文件；没有则回退 APK 内的 `assets/douma/` |
+
+## 共享核心（`douma::core`，C++17 静态库）
+
+- **方案规则**（`Scheme`）：简单鹤音形默认规则——两码起飞的别名映射（如 `xo→xq`）、四码 + 一字母的五码辅助码筛选、四码首位 ① 占位符让位豆包原生首选（`ofyu` 例外）、1–3 码短码最多 3 项、单字模式（只挂单字且原生首选留在首位）、全拼简句桥（双拼按键转全拼串交给豆包整句引擎；首键 `o` 走简拼，只传声母）。
+- **词库导入**：普通带权 UTF-8 码表（`编码\t词[\t权重]`）、手心 / 百度 `码=位次,词`、搜狗 `码,位次=词`、Rime 词典制表符数据段。
+- **候选管线**：`CandidatePipeline::Evaluate` 负责固定窗口插入计划、先过滤再截断；`Engine::Compose` 负责展开分页；`InputSession` 管请求编号、页面 `revision`、翻页、选词、原生快照（等待 / 不可用 / 已确认）与 `yield_native`。
+- **性能**：一至三码预计算前三项缓存（每张非空码表约 +428.4 KiB），基准见 `benchmarks/`。
+
+```cpp
+#include "core/engine.h"
+#include <sstream>
+using namespace douma::core;
+
+std::vector<Choice> example() {
+    std::istringstream input("aniw\t①\naniw\t案\n");
+    CodeTable table;
+    if (!table.LoadFromStream(input) || !table.size()) return {};
+    Engine engine(std::move(table));
+    Query q;
+    q.current = {"aniw", {"按我", "安慰"}};
+    return engine.Compose(q);  // 按我(0)、案(nullopt)、安慰(1)
+}
+```
+
+## 目录
+
+- `src/core/`、`src/common/` —— 跨平台核心（不依赖平台 API）
+- `platforms/windows/` —— Windows 适配库；`host/` 是托盘、运行时、服务端 hook 与 `doubao_profile.h`（1.2.0.15 档案）；`preview.cpp` 是 DoumaPreview
+- `platforms/android/` —— Android 适配库、`douma_jni.cpp`、`java/com/douma/android/`（`DoumaCore`、`DoumaXposedEntry`）、`build_apk.sh`
+- `tools/` —— `tsf_probe.cpp`（TSF 候选探针）、`embed_installer.py`（把 `Douma.exe` 嵌进官方安装器）、`re/`（只读 PE 分析脚本）、`replay_windows.cpp`、`verify_win_exe.py` 等
+- `tests/` —— core / engine / session / windows adapter / android adapter 五组 CTest
+- `docs/` —— `HANDOFF.md`（开发交接与路线评估）、`official.md`（官方包实测）、`re-1.2.0.15.md`（1.2.0.15 逆向记录）、`migration.md`（双端迁移）
+- `.github/workflows/` —— `core.yml`（Linux/Windows 测试 + Android 编译检查）、`release.yml`（推送 tag 时产出 Windows/Android 产物并发布 Release）
+
+## 构建
+
+需要 CMake 3.16+ 和支持 C++17 的编译器：
+
+```sh
+cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release
+cmake --build build/host --config Release --parallel
+ctest --test-dir build/host -C Release --output-on-failure
+```
+
+- **Windows 单文件 `Douma.exe`**：需要有 `DOUMA_EMBED_DATA_DIR` 指向含 `code_table.txt`、`aux1.tsv` 的目录（例如 `-DDOUMA_EMBED_DATA_DIR=$PWD/build/win/data`）。CI 的 `release.yml` 会在构建前从上游 `doubao-jde-hook` 的固定提交拉取简单鹤码表。Linux/WSL 下可用 `cmake/zig/windows-x64.cmake` 交叉编译。
+- **Android APK**：`platforms/android/build_apk.sh`，需要 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`javac`、ninja，产物是 `Douma-android-arm64.apk`。
+- 宿主工程也可 `add_subdirectory` 后 `target_link_libraries(host PRIVATE douma::core)`。
+
+## 进度
+
+| 阶段 | 状态 |
+|---|---|
+| 核心引擎 / 会话 / 适配层 | 完成，五组 CTest 全绿（含 ASan/UBSan） |
+| Windows 挂接 | 针对 1.2.0.15 实机通过 `aniw` / `ofyu` / `uiui` / `uiuic` / `xo` 验收 |
+| Android 模块 | 对接 1.5.10，CI 打包 `Douma-android-arm64.apk` |
+| 方案管理 / 正式安装卸载 / 发布 | 待做 |
+
+## 已知限制
+
+- 只能挂接精确匹配的豆包版本；版本一变（Windows 1.2.0.15 之后、Android 1.5.10 之后）只能拒绝挂接或重新定位特征。
+- Windows 注入 `ImeService.exe` 需要管理员权限（清单 `requireAdministrator`），开机自启走计划任务。
+- Windows 端走的是进程内挂接的非公开接口，官方输入法升级可能随时失效。实测表明 1.2.0.15 用受支持的 TSF 接口读不到原生候选栏内容，UI-less 自绘路径只能自绘候选窗，无法往原生栏写候选（见 `docs/HANDOFF.md` 第 4 节）。
+- 源码包不含个人码表 / 词库数据；CI 构建时从上游固定提交拉取简单鹤码表。
+- 授权状态：上游 `doubao-jde-hook` 没有 LICENSE 文件，`simplehe-doubao-ime` 为 GPL-3.0（本仓库 Android 端仅作参考对照，代码为独立实现）。公开分发前需核实上游授权。
+
+## 来源与致谢
+
+- Windows 上游：[ThreeAurora/doubao-jde-hook](https://github.com/ThreeAurora/doubao-jde-hook)。其中 `25c3c27` 的分层重构（jiabao）是 `src/core` 的起点，后续同步了 `3390d6f`、`8189d58`、`1b4085d` 等修复
+- Android 参考：[Ktouls/simplehe-doubao-ime](https://github.com/Ktouls/simplehe-doubao-ime)
+- 本仓库把两端合并为统一核心与两层平台适配（豆码 Douma）

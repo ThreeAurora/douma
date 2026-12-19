@@ -1,0 +1,4 @@
+1 24 "douma.manifest"
+101 RCDATA "douma_service_hook.dll"
+102 RCDATA "code_table.txt"
+103 RCDATA "aux1.tsv"

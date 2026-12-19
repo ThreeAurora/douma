@@ -1,0 +1,7 @@
+/build/
+/dist/
+/.cxx/
+__pycache__/
+*.pyc
+/tests/test.txt
+/Douma-source-package.zip

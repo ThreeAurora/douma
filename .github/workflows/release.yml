@@ -1,0 +1,182 @@
+name: Build and Release (Windows & Android)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  ZIG_VERSION: "0.17.0"
+  ZIG_SHA256: "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
+  JDE_DATA_COMMIT: "58a72a8"
+  DOUBAO_VERSION: "1.2.0.15"
+  DOUBAO_INSTALLER_URL: "https://lf-wave.doubaocdn.com/obj/doubao-ime/app/windows/DoubaoIME_Installer_1.2.0.15_release.exe"
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build tools (Ninja, llvm-cvtres)
+        run: sudo apt-get update && sudo apt-get install -y ninja-build llvm
+
+      - name: Run Linux core & adapter regression tests
+        run: |
+          cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-Wall -Wextra" \
+            -DBUILD_TESTING=ON -DDOUMA_WINDOWS_ADAPTER=ON -DDOUMA_ANDROID_ADAPTER=ON
+          cmake --build build/linux --parallel
+          ctest --test-dir build/linux --output-on-failure
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" "https://ziglang.org/download/${ZIG_VERSION}/$archive"
+          printf '%s  %s\n' "$ZIG_SHA256" "$archive" | sha256sum --check
+          tar -xf "$archive"
+          echo "$PWD/${archive%.tar.xz}" >> "$GITHUB_PATH"
+
+      - name: Fetch SimpleHe code table & aux table
+        run: |
+          mkdir -p build/win/data
+          curl -fsSL --retry 3 -o build/win/data/code_table.txt \
+            "https://raw.githubusercontent.com/ThreeAurora/doubao-jde-hook/${JDE_DATA_COMMIT}/data/code_table.txt"
+          curl -fsSL --retry 3 -o build/win/data/aux1.tsv \
+            "https://raw.githubusercontent.com/ThreeAurora/doubao-jde-hook/${JDE_DATA_COMMIT}/data/aux1.tsv"
+
+      - name: Cross-compile Windows x64 single-file Douma.exe
+        run: |
+          cmake -S . -B build/win -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/zig/windows-x64.cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DDOUMA_WINDOWS_ADAPTER=ON
+          cmake --build build/win --parallel --target Douma DoumaHost douma_service_hook
+          mkdir -p dist/windows-x64
+          cp build/win/Douma.exe build/win/DoumaHost.exe build/win/douma_service_hook.dll dist/windows-x64/
+
+      - name: Verify single-file Douma.exe resources & GUI subsystem
+        run: python3 tools/verify_win_exe.py dist/windows-x64/Douma.exe
+
+      - name: Cache official Doubao IME installer
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/doubao-installer
+          key: doubao-installer-${{ env.DOUBAO_VERSION }}
+
+      - name: Download official Doubao IME ${{ env.DOUBAO_VERSION }} installer
+        run: |
+          mkdir -p "${{ runner.temp }}/doubao-installer"
+          installer="${{ runner.temp }}/doubao-installer/DoubaoIME_Installer_${DOUBAO_VERSION}_release.exe"
+          if [[ ! -f "$installer" ]]; then
+            curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+              --output "$installer" "$DOUBAO_INSTALLER_URL"
+          fi
+
+      - name: Embed Douma.exe into official Doubao IME installer
+        run: |
+          python3 tools/embed_installer.py \
+            --base "${{ runner.temp }}/doubao-installer/DoubaoIME_Installer_${DOUBAO_VERSION}_release.exe" \
+            --hook dist/windows-x64/Douma.exe \
+            --output "dist/windows-x64/DoubaoIME_Douma_Installer_${DOUBAO_VERSION}.exe"
+
+      - name: Generate SHA256SUMS
+        working-directory: dist/windows-x64
+        run: sha256sum Douma.exe "DoubaoIME_Douma_Installer_${DOUBAO_VERSION}.exe" DoumaHost.exe douma_service_hook.dll > SHA256SUMS.txt
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Douma-windows-x64
+          path: dist/windows-x64/
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Fetch SimpleHe code table & aux table
+        run: |
+          mkdir -p build/android-data
+          curl -fsSL --retry 3 -o build/android-data/code_table.txt \
+            "https://raw.githubusercontent.com/ThreeAurora/doubao-jde-hook/${JDE_DATA_COMMIT}/data/code_table.txt"
+          curl -fsSL --retry 3 -o build/android-data/aux1.tsv \
+            "https://raw.githubusercontent.com/ThreeAurora/doubao-jde-hook/${JDE_DATA_COMMIT}/data/aux1.tsv"
+
+      - name: Build Android ARM64 libdouma_android.so & Xposed/NPatch APK
+        env:
+          DOUMA_DATA_DIR: ${{ github.workspace }}/build/android-data
+        run: bash platforms/android/build_apk.sh dist/android-arm64
+
+      - name: Generate SHA256SUMS
+        working-directory: dist/android-arm64
+        run: sha256sum Douma-android-arm64.apk libdouma_android.so > SHA256SUMS.txt
+
+      - name: Upload Android ARM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Douma-android-arm64
+          path: dist/android-arm64/
+          if-no-files-found: error
+
+  release:
+    needs: [windows, android]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Douma-windows-x64
+          path: release-assets
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Douma-android-arm64
+          path: release-assets
+
+      - name: Publish GitHub Release
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          assets=(
+            Douma.exe
+            "DoubaoIME_Douma_Installer_${DOUBAO_VERSION}.exe"
+            Douma-android-arm64.apk
+            libdouma_android.so
+          )
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            if [[ "$draft" == true ]]; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --generate-notes
+          fi

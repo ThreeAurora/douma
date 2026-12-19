@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build Douma Android ARM64 Xposed/LSPosed/NPatch module APK.
+# Requires: ANDROID_SDK_ROOT (or ANDROID_HOME), ANDROID_NDK_HOME, javac, cmake, ninja.
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ANDROID_DIR="$ROOT/platforms/android"
+OUT_DIR="${1:-$ROOT/dist/android}"
+BUILD_DIR="$ROOT/build/android-apk"
+
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+if [[ -z "$SDK" || -z "$NDK" ]]; then
+    echo "Error: ANDROID_SDK_ROOT and ANDROID_NDK_HOME must be set." >&2
+    exit 1
+fi
+
+BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
+PLATFORM="$(find "$SDK/platforms" -maxdepth 2 -name android.jar 2>/dev/null | sort -V | tail -n 1)"
+if [[ -z "$BT" || -z "$PLATFORM" ]]; then
+    echo "Error: Android build-tools or android.jar not found under $SDK" >&2
+    exit 1
+fi
+
+mkdir -p "$BUILD_DIR" "$OUT_DIR"
+
+echo "[1/6] Building libdouma_android.so (arm64-v8a) via NDK"
+cmake -S "$ROOT" -B "$BUILD_DIR/native" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a \
+    -DANDROID_PLATFORM=android-26 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_TESTING=OFF \
+    -DDOUMA_WINDOWS_ADAPTER=OFF \
+    -DDOUMA_ANDROID_ADAPTER=ON
+cmake --build "$BUILD_DIR/native" --target douma_android --parallel
+
+SO_PATH="$BUILD_DIR/native/libdouma_android.so"
+if [[ ! -f "$SO_PATH" ]]; then
+    echo "Error: $SO_PATH was not produced" >&2
+    exit 1
+fi
+
+echo "[2/6] Resolving compile-only Xposed API jar (api-82.jar)"
+XPOSED_JAR="${XPOSED_API_JAR:-$BUILD_DIR/api-82.jar}"
+if [[ ! -f "$XPOSED_JAR" ]]; then
+    curl -fsSL --retry 3 -o "$XPOSED_JAR" \
+        "https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar"
+fi
+
+echo "[3/6] Compiling resources and AndroidManifest.xml"
+rm -rf "$BUILD_DIR/res" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/apk"
+mkdir -p "$BUILD_DIR/res" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/apk"
+"$BT/aapt2" compile --dir "$ANDROID_DIR/res" -o "$BUILD_DIR/res/compiled.zip"
+"$BT/aapt2" link -I "$PLATFORM" -o "$BUILD_DIR/apk/base.apk" \
+    --manifest "$ANDROID_DIR/AndroidManifest.xml" \
+    --min-sdk-version 26 --target-sdk-version 34 \
+    "$BUILD_DIR/res/compiled.zip"
+
+echo "[4/6] Compiling Java sources and generating classes.dex (excluding Xposed API)"
+javac -encoding UTF-8 -source 8 -target 8 -nowarn \
+    -cp "$XPOSED_JAR:$PLATFORM" \
+    -d "$BUILD_DIR/classes" \
+    "$ANDROID_DIR"/java/com/douma/android/*.java
+"$BT/d8" --lib "$PLATFORM" --min-api 26 --output "$BUILD_DIR/dex" \
+    $(find "$BUILD_DIR/classes" -name '*.class')
+
+if "$BT/dexdump" "$BUILD_DIR/dex/classes.dex" 2>/dev/null | grep -q 'Class descriptor.*de/robv/android/xposed'; then
+    echo "Error: Xposed API classes leaked into classes.dex" >&2
+    exit 1
+fi
+
+echo "[5/6] Packaging APK with uncompressed arm64-v8a libdouma_android.so"
+cd "$BUILD_DIR/apk"
+unzip -o -q base.apk
+rm -f base.apk
+cp "$BUILD_DIR/dex/classes.dex" .
+mkdir -p assets lib/arm64-v8a
+cp "$ANDROID_DIR/assets/xposed_init" assets/
+if [[ -n "${DOUMA_DATA_DIR:-}" && -f "$DOUMA_DATA_DIR/code_table.txt" ]]; then
+    mkdir -p assets/douma
+    cp "$DOUMA_DATA_DIR/code_table.txt" assets/douma/
+    if [[ -f "$DOUMA_DATA_DIR/aux1.tsv" ]]; then
+        cp "$DOUMA_DATA_DIR/aux1.tsv" assets/douma/
+    fi
+fi
+cp "$SO_PATH" lib/arm64-v8a/libdouma_android.so
+
+# Pack everything except .so compressed, then add .so stored (-0) for direct mmap loading.
+zip -r -q "$BUILD_DIR/unsigned.apk" . -x 'lib/*'
+zip -0 -q "$BUILD_DIR/unsigned.apk" lib/arm64-v8a/libdouma_android.so
+
+echo "[6/6] Aligning and signing APK"
+"$BT/zipalign" -f -p 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
+
+KEYSTORE="${DOUMA_ANDROID_KEYSTORE:-$BUILD_DIR/debug.keystore}"
+KS_PASS="${DOUMA_ANDROID_KS_PASS:-android}"
+KEY_PASS="${DOUMA_ANDROID_KEY_PASS:-android}"
+if [[ ! -f "$KEYSTORE" ]]; then
+    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$KS_PASS" \
+        -alias douma -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 -validity 10000 \
+        -dname "CN=Douma,OU=Android,O=Douma,L=NA,ST=NA,C=CN" >/dev/null 2>&1
+fi
+
+APK_OUT="$OUT_DIR/Douma-android-arm64.apk"
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+    --out "$APK_OUT" "$BUILD_DIR/aligned.apk"
+"$BT/apksigner" verify "$APK_OUT"
+cp "$SO_PATH" "$OUT_DIR/libdouma_android.so"
+
+ls -lh "$APK_OUT" "$OUT_DIR/libdouma_android.so"

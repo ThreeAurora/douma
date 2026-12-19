@@ -1,0 +1,192 @@
+// JNI bridge for libdouma_android.so (Android NDK / ARM64).
+// Exposes douma::android::AndroidAdapter to Java (com.douma.android.DoumaCore).
+#include "android_adapter.h"
+
+#include <jni.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace douma::android;
+using namespace douma::core;
+
+std::string FromJString(JNIEnv* env, jstring js) {
+    if (!js) return {};
+    const char* chars = env->GetStringUTFChars(js, nullptr);
+    if (!chars) return {};
+    const jsize len = env->GetStringUTFLength(js);
+    std::string out(chars, static_cast<std::size_t>(len));
+    env->ReleaseStringUTFChars(js, chars);
+    return out;
+}
+
+jstring ToJString(JNIEnv* env, const std::string& s) {
+    return env->NewStringUTF(s.c_str());
+}
+
+AndroidAdapter* FromHandle(jlong handle) {
+    return reinterpret_cast<AndroidAdapter*>(static_cast<std::uintptr_t>(handle));
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL Java_com_douma_android_DoumaCore_nativeCreate(
+    JNIEnv* env, jclass, jstring table_utf8, jstring aux_utf8, jstring scheme_ini_utf8,
+    jint page_size, jboolean single_char, jlongArray out_report) {
+    ImportSummary summary{};
+    auto engine = AndroidAdapter::BuildEngineFromText(
+        FromJString(env, table_utf8),
+        FromJString(env, aux_utf8),
+        FromJString(env, scheme_ini_utf8),
+        &summary);
+
+    if (out_report && env->GetArrayLength(out_report) >= 2) {
+        jlong vals[2] = {static_cast<jlong>(summary.accepted), static_cast<jlong>(summary.skipped)};
+        env->SetLongArrayRegion(out_report, 0, 2, vals);
+    }
+    if (!engine) return 0;
+
+    auto* adapter = new AndroidAdapter(std::move(engine),
+                                       page_size > 0 ? static_cast<std::size_t>(page_size) : 9u,
+                                       single_char != JNI_FALSE);
+    return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(adapter));
+}
+
+JNIEXPORT void JNICALL Java_com_douma_android_DoumaCore_nativeDestroy(
+    JNIEnv*, jclass, jlong handle) {
+    delete FromHandle(handle);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_nativeReload(
+    JNIEnv* env, jclass, jlong handle, jstring table_utf8, jstring aux_utf8,
+    jstring scheme_ini_utf8, jlongArray out_report) {
+    auto* adapter = FromHandle(handle);
+    if (!adapter) return JNI_FALSE;
+    ImportSummary summary{};
+    auto engine = AndroidAdapter::BuildEngineFromText(
+        FromJString(env, table_utf8),
+        FromJString(env, aux_utf8),
+        FromJString(env, scheme_ini_utf8),
+        &summary);
+    if (out_report && env->GetArrayLength(out_report) >= 2) {
+        jlong vals[2] = {static_cast<jlong>(summary.accepted), static_cast<jlong>(summary.skipped)};
+        env->SetLongArrayRegion(out_report, 0, 2, vals);
+    }
+    return (engine && adapter->ReloadEngine(std::move(engine))) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_douma_android_DoumaCore_nativeSetSingleChar(
+    JNIEnv*, jclass, jlong handle, jboolean single_char) {
+    if (auto* adapter = FromHandle(handle)) {
+        adapter->SetSingleCharMode(single_char != JNI_FALSE);
+    }
+}
+
+JNIEXPORT jlong JNICALL Java_com_douma_android_DoumaCore_nativeUpdateComposition(
+    JNIEnv* env, jclass, jlong handle, jstring raw_or_comp) {
+    auto* adapter = FromHandle(handle);
+    if (!adapter) return 0;
+    return static_cast<jlong>(adapter->UpdateComposition(FromJString(env, raw_or_comp)));
+}
+
+JNIEXPORT void JNICALL Java_com_douma_android_DoumaCore_nativeReset(
+    JNIEnv*, jclass, jlong handle) {
+    if (auto* adapter = FromHandle(handle)) adapter->Reset();
+}
+
+JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_nativeApplyNative(
+    JNIEnv* env, jclass, jlong handle, jlong request_id, jobjectArray words_arr,
+    jbooleanArray from_module_arr) {
+    auto* adapter = FromHandle(handle);
+    if (!adapter) return JNI_FALSE;
+
+    std::vector<NativeCandidateInput> snapshot;
+    const jsize n = words_arr ? env->GetArrayLength(words_arr) : 0;
+    jboolean* flags = (from_module_arr && env->GetArrayLength(from_module_arr) >= n)
+                          ? env->GetBooleanArrayElements(from_module_arr, nullptr)
+                          : nullptr;
+    snapshot.reserve(static_cast<std::size_t>(n));
+    for (jsize i = 0; i < n; ++i) {
+        auto* js = static_cast<jstring>(env->GetObjectArrayElement(words_arr, i));
+        NativeCandidateInput item;
+        item.text = FromJString(env, js);
+        item.from_module = flags ? (flags[i] != JNI_FALSE) : false;
+        snapshot.push_back(std::move(item));
+        if (js) env->DeleteLocalRef(js);
+    }
+    if (flags) env->ReleaseBooleanArrayElements(from_module_arr, flags, JNI_ABORT);
+
+    return adapter->ApplyNativeSnapshot(static_cast<std::uint64_t>(request_id), snapshot)
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_nativeUnavailable(
+    JNIEnv*, jclass, jlong handle, jlong request_id) {
+    auto* adapter = FromHandle(handle);
+    if (!adapter) return JNI_FALSE;
+    return adapter->NativeUnavailable(static_cast<std::uint64_t>(request_id)) ? JNI_TRUE
+                                                                             : JNI_FALSE;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_com_douma_android_DoumaCore_nativeGetPageTexts(
+    JNIEnv* env, jclass, jlong handle, jlongArray out_meta, jintArray out_native_indices,
+    jbooleanArray out_yield_flags) {
+    auto* adapter = FromHandle(handle);
+    jclass str_cls = env->FindClass("java/lang/String");
+    if (!adapter || !str_cls) return env->NewObjectArray(0, str_cls, nullptr);
+
+    const auto page = adapter->Page();
+    if (out_meta && env->GetArrayLength(out_meta) >= 3) {
+        jlong meta[3] = {static_cast<jlong>(page.revision), static_cast<jlong>(page.number),
+                         static_cast<jlong>(page.total)};
+        env->SetLongArrayRegion(out_meta, 0, 3, meta);
+    }
+
+    const jsize count = static_cast<jsize>(page.items.size());
+    jobjectArray texts = env->NewObjectArray(count, str_cls, nullptr);
+    const jsize idx_cap = out_native_indices ? env->GetArrayLength(out_native_indices) : 0;
+    const jsize yield_cap = out_yield_flags ? env->GetArrayLength(out_yield_flags) : 0;
+
+    for (jsize i = 0; i < count; ++i) {
+        const auto& item = page.items[static_cast<std::size_t>(i)];
+        jstring s = ToJString(env, item.text);
+        env->SetObjectArrayElement(texts, i, s);
+        env->DeleteLocalRef(s);
+
+        if (i < idx_cap) {
+            const auto orig = adapter->OriginalNativeIndex(item);
+            jint v = orig ? static_cast<jint>(*orig) : -1;
+            env->SetIntArrayRegion(out_native_indices, i, 1, &v);
+        }
+        if (i < yield_cap) {
+            jboolean y = item.yield_native ? JNI_TRUE : JNI_FALSE;
+            env->SetBooleanArrayRegion(out_yield_flags, i, 1, &y);
+        }
+    }
+    return texts;
+}
+
+JNIEXPORT jstring JNICALL Java_com_douma_android_DoumaCore_nativeSelectOverlay(
+    JNIEnv* env, jclass, jlong handle, jlong revision, jint key_1based,
+    jintArray out_native_index_and_yield) {
+    auto* adapter = FromHandle(handle);
+    if (!adapter) return nullptr;
+    const auto choice = adapter->SelectOverlayKey(static_cast<std::uint64_t>(revision),
+                                                  static_cast<std::size_t>(key_1based));
+    if (!choice) return nullptr;
+    if (out_native_index_and_yield && env->GetArrayLength(out_native_index_and_yield) >= 2) {
+        const auto orig = adapter->OriginalNativeIndex(*choice);
+        jint vals[2] = {orig ? static_cast<jint>(*orig) : -1, choice->yield_native ? 1 : 0};
+        env->SetIntArrayRegion(out_native_index_and_yield, 0, 2, vals);
+    }
+    return ToJString(env, choice->text);
+}
+
+}  // extern "C"

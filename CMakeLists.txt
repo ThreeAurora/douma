@@ -1,0 +1,136 @@
+cmake_minimum_required(VERSION 3.16)
+project(Douma LANGUAGES CXX)
+
+add_library(douma_core STATIC
+    src/core/alias_rule.cpp
+    src/core/aux_table.cpp
+    src/core/code_table.cpp
+    src/core/engine.cpp
+    src/core/import.cpp
+    src/core/pipeline.cpp
+    src/core/scheme.cpp
+    src/core/session.cpp
+    src/core/shuangpin.cpp
+    src/core/unified_index.cpp)
+add_library(douma::core ALIAS douma_core)
+target_include_directories(douma_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(douma_core PUBLIC cxx_std_17)
+set_target_properties(douma_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(douma_core PUBLIC /utf-8)
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    include(CTest)
+endif()
+option(DOUMA_WINDOWS_ADAPTER "Build the Windows input adapter" ${WIN32})
+if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR))
+    add_library(douma_windows STATIC
+        platforms/windows/input_adapter.cpp
+        platforms/windows/session_coordinator.cpp)
+    add_library(douma::windows ALIAS douma_windows)
+    target_include_directories(douma_windows PUBLIC platforms/windows)
+    target_link_libraries(douma_windows PUBLIC douma::core)
+    add_executable(replay_windows EXCLUDE_FROM_ALL tools/replay_windows.cpp)
+    target_link_libraries(replay_windows PRIVATE douma::windows)
+    if(WIN32 AND DOUMA_WINDOWS_ADAPTER)
+        add_executable(DoumaPreview WIN32 platforms/windows/preview.cpp)
+        target_link_libraries(DoumaPreview PRIVATE douma::windows imm32 comdlg32 gdi32 user32)
+        add_executable(TsfProbe EXCLUDE_FROM_ALL tools/tsf_probe.cpp)
+        target_link_libraries(TsfProbe PRIVATE imm32 ole32 oleaut32 user32 gdi32)
+
+        add_library(douma_service_hook SHARED platforms/windows/host/service_hook.cpp)
+        set_target_properties(douma_service_hook PROPERTIES PREFIX "")
+        target_include_directories(douma_service_hook PRIVATE platforms/windows/host)
+        target_link_libraries(douma_service_hook PRIVATE douma::core kernel32)
+        if(MINGW)
+            target_link_options(douma_service_hook PRIVATE -static -static-libgcc -static-libstdc++)
+        endif()
+
+        add_executable(DoumaHost
+            platforms/windows/host/host_main.cpp
+            platforms/windows/host/host_runtime.cpp)
+        target_include_directories(DoumaHost PRIVATE platforms/windows/host)
+        target_link_libraries(DoumaHost PRIVATE douma::windows user32 kernel32 imm32)
+        if(MINGW)
+            target_link_options(DoumaHost PRIVATE -static -static-libgcc -static-libstdc++ -municode)
+        endif()
+
+        # Single-file GUI tray executable (Douma.exe) embedding DLL + SimpleHe tables + UAC manifest.
+        set(DOUMA_EMBED_DATA_DIR "${CMAKE_BINARY_DIR}/data" CACHE PATH
+            "Directory containing code_table.txt and aux1.tsv to embed in Douma.exe")
+        if(EXISTS "${DOUMA_EMBED_DATA_DIR}/code_table.txt" AND EXISTS "${DOUMA_EMBED_DATA_DIR}/aux1.tsv")
+            set(DOUMA_TRAY_RES "${CMAKE_BINARY_DIR}/douma_tray.res")
+            set(DOUMA_TRAY_RES_OBJ "${CMAKE_BINARY_DIR}/douma_tray_res.obj")
+            find_program(LLVM_CVTRES llvm-cvtres)
+            add_custom_command(
+                OUTPUT "${DOUMA_TRAY_RES}"
+                COMMAND "${CMAKE_RC_COMPILER}"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host"
+                    -I "${CMAKE_BINARY_DIR}"
+                    -I "${DOUMA_EMBED_DATA_DIR}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host/douma_tray.rc"
+                    "${DOUMA_TRAY_RES}"
+                DEPENDS
+                    douma_service_hook
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host/douma_tray.rc"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host/douma.manifest"
+                    "${DOUMA_EMBED_DATA_DIR}/code_table.txt"
+                    "${DOUMA_EMBED_DATA_DIR}/aux1.tsv"
+                COMMENT "Compiling embedded resources for single-file Douma.exe")
+            if(LLVM_CVTRES)
+                add_custom_command(
+                    OUTPUT "${DOUMA_TRAY_RES_OBJ}"
+                    COMMAND "${LLVM_CVTRES}" /MACHINE:X64 "/OUT:${DOUMA_TRAY_RES_OBJ}" "${DOUMA_TRAY_RES}"
+                    DEPENDS "${DOUMA_TRAY_RES}"
+                    COMMENT "Converting douma_tray.res to COFF object")
+                set_source_files_properties("${DOUMA_TRAY_RES_OBJ}" PROPERTIES
+                    EXTERNAL_OBJECT TRUE GENERATED TRUE)
+                set(DOUMA_TRAY_RES_INPUT "${DOUMA_TRAY_RES_OBJ}")
+            else()
+                set(DOUMA_TRAY_RES_INPUT "${DOUMA_TRAY_RES}")
+            endif()
+            add_executable(Douma WIN32
+                platforms/windows/host/tray_main.cpp
+                platforms/windows/host/host_runtime.cpp
+                "${DOUMA_TRAY_RES_INPUT}")
+            target_include_directories(Douma PRIVATE platforms/windows/host)
+            target_link_libraries(Douma PRIVATE douma::windows user32 kernel32 shell32 advapi32 imm32)
+            if(NOT MSVC)
+                target_link_options(Douma PRIVATE -static -static-libgcc -static-libstdc++ -municode -Wl,--subsystem,windows)
+            endif()
+        endif()
+    endif()
+endif()
+
+option(DOUMA_ANDROID_ADAPTER "Build the Android host adapter" ${ANDROID})
+if(DOUMA_ANDROID_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR))
+    add_library(douma_android_adapter STATIC platforms/android/android_adapter.cpp)
+    add_library(douma::android ALIAS douma_android_adapter)
+    target_include_directories(douma_android_adapter PUBLIC platforms/android)
+    target_link_libraries(douma_android_adapter PUBLIC douma::core)
+    if(ANDROID)
+        add_library(douma_android SHARED platforms/android/douma_jni.cpp)
+        target_link_libraries(douma_android PRIVATE douma::android log)
+    endif()
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    add_executable(lookup_bench EXCLUDE_FROM_ALL benchmarks/lookup.cpp)
+    target_link_libraries(lookup_bench PRIVATE douma::core)
+    add_executable(compose_diff EXCLUDE_FROM_ALL benchmarks/compose_diff.cpp)
+    target_link_libraries(compose_diff PRIVATE douma::core)
+    if(BUILD_TESTING)
+        foreach(test IN ITEMS core_tests engine_tests session_tests)
+            add_executable(${test} tests/${test}.cpp)
+            target_link_libraries(${test} PRIVATE douma::core)
+            add_test(NAME ${test} COMMAND ${test})
+        endforeach()
+        add_executable(windows_adapter_tests tests/windows_adapter_tests.cpp)
+        target_link_libraries(windows_adapter_tests PRIVATE douma::windows)
+        add_test(NAME windows_adapter_tests COMMAND windows_adapter_tests)
+        add_executable(android_adapter_tests tests/android_adapter_tests.cpp)
+        target_link_libraries(android_adapter_tests PRIVATE douma::android)
+        add_test(NAME android_adapter_tests COMMAND android_adapter_tests)
+    endif()
+endif()
