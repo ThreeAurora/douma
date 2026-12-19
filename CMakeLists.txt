@@ -17,7 +17,7 @@ add_library(douma_core STATIC
     src/core/unified_index.cpp)
 add_library(douma::core ALIAS douma_core)
 target_include_directories(douma_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_features(douma_core PUBLIC cxx_std_17)
+target_compile_features(douma_core PUBLIC cxx_std_20)
 set_target_properties(douma_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_compile_options(douma_core PUBLIC /utf-8)

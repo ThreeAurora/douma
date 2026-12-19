@@ -9,7 +9,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Java JNI wrapper for libdouma_android.so (Douma shared C++17 code table engine).
+ * Java JNI wrapper for libdouma_android.so (Douma shared C++20 code table engine).
  * Designed for Xposed / LSPosed / NPatch integration with Doubao IME Android.
  */
 public final class DoumaCore implements AutoCloseable {

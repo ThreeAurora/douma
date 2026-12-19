@@ -10,7 +10,7 @@
 namespace douma::core {
 
 // Auxiliary code table (aux1.tsv): maps a Unicode character to its auxiliary
-// code letters (e.g. "试\tc..."). Pure standard C++17 with hot-reload support.
+// code letters (e.g. "试\tc..."). Pure standard C++20 with hot-reload support.
 class AuxTable {
 public:
     bool Load(const std::filesystem::path& path);

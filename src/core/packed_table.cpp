@@ -4,7 +4,7 @@
 #include "common/utf8.h"
 
 #include <algorithm>
-#include <bitset>
+#include <bit>
 #include <limits>
 #include <stdexcept>
 
@@ -114,7 +114,7 @@ PackedTable::Range PackedTable::Four(std::string_view code) const {
     if (!ranges) return {};
     const auto bucket = Read<Bucket>(buckets_at + key * sizeof(Bucket));
     if (!(bucket.mask & bit)) return {};
-    const auto rank = std::bitset<32>(bucket.mask & (bit - 1)).count();
+    const auto rank = std::popcount(bucket.mask & (bit - 1));
     return Read<Range>(ranges_at + (bucket.first + rank) * sizeof(Range));
 }
 
@@ -136,7 +136,7 @@ bool PackedTable::Validate() const {
         const auto b = Read<Bucket>(pos);
         if (!b.mask) continue;
         if (b.first != next || b.mask >> 26) return false;
-        next += std::bitset<32>(b.mask).count();
+        next += std::popcount(b.mask);
     }
     if (next != ranges) return false;
     Id prev = 0;

@@ -29,7 +29,7 @@ import java.util.zip.ZipFile;
  * Xposed / LSPosed / NPatch entry point for Douma on Doubao IME Android (tested on 1.5.10).
  *
  * All code-table lookup, 1-3 key cache, 5-key aux filtering, alias mapping, ① placeholder
- * yielding, and candidate merging are delegated to the shared C++17 engine (libdouma_android.so).
+ * yielding, and candidate merging are delegated to the shared C++20 engine (libdouma_android.so).
  *
  * This Java layer implements Android-specific Doubao IME integration:
  * - Full 1.5.8–1.5.10 commit/space/tap-replay pipeline & segmented long-sentence selection guard

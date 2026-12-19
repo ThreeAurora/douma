@@ -94,12 +94,12 @@ build/bench/lookup_bench /path/to/code_table.txt
 `compose_bench` 计时范围是 `Engine::Compose`，包括查表、别名展开、筛选、与原生候选合并、生成可独立持有的结果和结果析构。输入提前构造，使用 9 个模拟原生候选，含同词和重复项。未计入 JNI、宿主事件、界面刷新或加载时间。
 
 ```sh
-cmake -S . -B build/bench -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_STANDARD_REQUIRED=ON
+cmake -S . -B build/bench -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD_REQUIRED=ON
 cmake --build build/bench --target compose_bench compose_diff --parallel
 build/bench/compose_bench /path/to/code_table.txt /path/to/aux1.tsv
 ```
 
-同一台 i5-12500H，Linux x86-64 逻辑 CPU 2，GCC 14.2，-O3，197,164 条简单鹤词条。每种长度先取不同前缀，固定种子 42 打乱，最多取 16,384 个。每轮预热后测 11 次，交替正序、倒序运行五轮，表内单位为 ns/次，取各轮中位数的中位数。[原始结果](compose-results.csv) 中 old 是已有四码位图和紧凑词库的 C++17 版本，new 是本轮候选管线优化后的 C++17 版本。cpp20 和 cpp23 仅改变编译标准，未引入新标准专属算法。
+以下对照数据采自升级前的 7c14565。使用同一台 i5-12500H，Linux x86-64 逻辑 CPU 2，GCC 14.2，-O3，197,164 条简单鹤词条。每种长度先取不同前缀，固定种子 42 打乱，最多取 16,384 个。每轮预热后测 11 次，交替正序、倒序运行五轮，表内单位为 ns/次，取各轮中位数的中位数。[原始结果](compose-results.csv) 中 old 是已有四码位图和紧凑词库的 C++17 版本，new 是本轮候选管线优化后的 C++17 版本。cpp20 和 cpp23 仅改变编译标准，未引入新标准专属算法。
 
 | 输入 | 优化前 C++17 | 优化后 C++17 | C++20 | C++23 |
 |---|---:|---:|---:|---:|

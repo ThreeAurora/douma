@@ -160,7 +160,7 @@
 
 ## 6. 构建与复现
 
-从项目根目录执行，使用 CMake、Ninja 和支持 C++17 的编译器。以下为单配置构建。
+从项目根目录执行，使用 CMake、Ninja 和支持 C++20 的编译器和标准库。以下为单配置构建。
 
 ~~~sh
 cmake -S . -B build/handoff -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DDOUMA_WINDOWS_ADAPTER=ON

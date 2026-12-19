@@ -160,7 +160,7 @@ std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportForma
         common::StripUtf8Bom(line);
         line = TrimAscii(line);
         if (line.empty() || line[0] == '#' || (format != ImportFormat::Table &&
-            line.rfind("//", 0) == 0)) continue;
+            line.starts_with("//"))) continue;
         if (header) {
             if (line == "...") header = false;
             continue;
@@ -208,8 +208,7 @@ std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportForma
         }
         if (!parsed || row.code.empty() || row.text.empty() ||
             (line_format != ImportFormat::Table && (row.text[0] == '$' ||
-             (row.text.rfind("{{", 0) == 0 && row.text.size() >= 4 &&
-              row.text.compare(row.text.size() - 2, 2, "}}") == 0)))) {
+             (row.text.size() >= 4 && row.text.starts_with("{{") && row.text.ends_with("}}"))))) {
             ++report.skipped;
             continue;
         }

@@ -151,7 +151,7 @@ std::vector<Word> CodeTable::LookupImpl(std::string_view code, std::size_t limit
     std::vector<Id> matches;
     for (auto i = begin; i < end; ++i) {
         const auto row = table.At(i);
-        if (row.code.substr(0, code.size()) != code) break;
+        if (!row.code.starts_with(code)) break;
         if (exclude_abbreviated && row.code.size() != common::Utf8CharLength(row.text) * 2) continue;
         if (limit > 3) {
             matches.push_back(i);

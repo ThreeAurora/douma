@@ -56,7 +56,7 @@ bool ReadCache(const fs::path& path, std::uint64_t key, std::size_t source_size,
     char header[kHeaderSize];
     if (!file.read(header, sizeof(header))) return false;
     std::string_view bytes(header, sizeof(header));
-    if (bytes.substr(0, kMagic.size()) != kMagic) return false;
+    if (!bytes.starts_with(kMagic)) return false;
     bytes.remove_prefix(kMagic.size());
     if (Take(bytes, 8) != key || Take(bytes) != source_size) return false;
     const auto format = Take(bytes);

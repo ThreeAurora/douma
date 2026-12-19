@@ -2,7 +2,7 @@
 
 本文记录豆码（Douma）Android 端的发行方案评估、平台与授权限制、已实施的构建与运行期加固、GitHub Release 接入方式，以及真机人工验收清单。
 
-基准主仓库：`ThreeAurora/douma`（自 `298304c` 起演进）；核心与 Windows 实现保持不变，Android 端继续 100% 共用 `src/core/` C++17 引擎。
+基准主仓库：`ThreeAurora/douma`（自 `298304c` 起演进）；核心与 Windows 实现保持不变，Android 端继续 100% 共用 `src/core/` C++20 引擎。
 
 ---
 

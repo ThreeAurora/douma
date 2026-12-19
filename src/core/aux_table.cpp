@@ -20,7 +20,7 @@ bool AuxTable::LoadFromStream(std::istream& input) {
         if (first) {
             first = false;
             common::StripUtf8Bom(line);
-            if (line.rfind("char\t", 0) == 0) {
+            if (line.starts_with("char\t")) {
                 continue;
             }
         }
