@@ -63,6 +63,23 @@ ctest --test-dir build/host -C Release --output-on-failure
 - **Android APK**：`platforms/android/build_apk.sh`，需要 `ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`javac`、ninja，产物是 `Douma-android-arm64.apk`。
 - 宿主工程也可 `add_subdirectory` 后 `target_link_libraries(host PRIVATE douma::core)`。
 
+## 发布与升级
+
+Android 的 `Douma-android-arm64.apk` 是豆码模块，已包含引擎和默认码表，无需另装 `.so`。它依赖兼容的模块环境和豆包输入法，不能单独作为输入法使用。普通分支、PR 和手动构建使用测试签名，无法保证覆盖安装到正式版或其他测试版。
+
+发布前在 GitHub Actions 配置以下仓库设置，妥善备份原始签名文件和密码，不要提交到 Git。
+
+| 设置 | 用途 |
+|---|---|
+| Secret `DOUMA_ANDROID_KEYSTORE_BASE64` | 固定发布密钥库的 Base64 内容，已有发布版本应沿用原密钥 |
+| Secret `DOUMA_ANDROID_KS_PASS` | 密钥库密码 |
+| Secret `DOUMA_ANDROID_KEY_PASS` | 可选，私钥密码默认与密钥库密码相同 |
+| Variable `DOUMA_ANDROID_KEY_ALIAS` | 可选，别名默认为 `douma` |
+
+仅推送版本标签会执行正式签名和发布。建议限制发布标签的创建权限。标签如 `v0.1.0` 或 `v0.1.0-beta.1`，带后缀的新版本标为预发布。Android 的 versionName 去掉标签前缀 v，versionCode 使用此工作流运行序号加 1，重跑保留原值。若重建工作流导致序号重置，发布前需确保版本号仍高于已发布版本。缺少签名配置将中止发布。
+
+Release 附件中的 `SHA256SUMS.txt` 覆盖两个平台的四个发布文件。下载全部附件后可运行 `sha256sum -c SHA256SUMS.txt` 校验。
+
 ## 进度
 
 | 阶段 | 状态 |
@@ -70,7 +87,7 @@ ctest --test-dir build/host -C Release --output-on-failure
 | 核心引擎 / 会话 / 适配层 | 完成，五组 CTest 全绿（含 ASan/UBSan） |
 | Windows 挂接 | 针对 1.2.0.15 实机通过 `aniw` / `ofyu` / `uiui` / `uiuic` / `xo` 验收 |
 | Android 模块 | 对接 1.5.10，CI 打包 `Douma-android-arm64.apk` |
-| 方案管理 / 正式安装卸载 / 发布 | 待做 |
+| 方案管理 / 正式安装卸载 / 发布 | 已配置标签发布流程，待配置正式签名并验证首发，方案管理与安装卸载待完善 |
 
 ## 已知限制
 

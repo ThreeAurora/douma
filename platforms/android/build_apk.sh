@@ -24,6 +24,7 @@ if [[ -z "$BT" || -z "$PLATFORM" ]]; then
 fi
 
 mkdir -p "$BUILD_DIR" "$OUT_DIR"
+python3 "$ROOT/tools/android_manifest.py" "$ANDROID_DIR/AndroidManifest.xml" "$BUILD_DIR/AndroidManifest.xml"
 # Steps below cd into the build directory, so pin OUT_DIR to an absolute path first.
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
@@ -70,7 +71,7 @@ rm -rf "$BUILD_DIR/res" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/apk"
 mkdir -p "$BUILD_DIR/res" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/apk"
 "$BT/aapt2" compile --dir "$ANDROID_DIR/res" -o "$BUILD_DIR/res/compiled.zip"
 "$BT/aapt2" link -I "$PLATFORM" -o "$BUILD_DIR/apk/base.apk" \
-    --manifest "$ANDROID_DIR/AndroidManifest.xml" \
+    --manifest "$BUILD_DIR/AndroidManifest.xml" \
     --min-sdk-version 26 --target-sdk-version 34 \
     "$BUILD_DIR/res/compiled.zip"
 
@@ -110,17 +111,28 @@ zip -0 -q "$BUILD_DIR/unsigned.apk" lib/arm64-v8a/libdouma_android.so
 echo "[6/6] Aligning and signing APK"
 "$BT/zipalign" -f -p 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
 
+# The tag-only signing step receives the release secrets separately.
+if [[ "${DOUMA_DEFER_SIGNING:-}" == 1 ]]; then
+    cp "$SO_PATH" "$OUT_DIR/libdouma_android.so"
+    exit 0
+fi
+
 KEYSTORE="${DOUMA_ANDROID_KEYSTORE:-$BUILD_DIR/debug.keystore}"
 KS_PASS="${DOUMA_ANDROID_KS_PASS:-android}"
 KEY_PASS="${DOUMA_ANDROID_KEY_PASS:-android}"
 if [[ ! -f "$KEYSTORE" ]]; then
+    if [[ -n "${DOUMA_ANDROID_KEYSTORE:-}" ]]; then
+        echo "Configured keystore missing" >&2
+        exit 1
+    fi
     keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$KS_PASS" \
         -alias douma -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=Douma,OU=Android,O=Douma,L=NA,ST=NA,C=CN" >/dev/null 2>&1
 fi
 
 APK_OUT="$OUT_DIR/Douma-android-arm64.apk"
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+export KS_PASS KEY_PASS
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
     --out "$APK_OUT" "$BUILD_DIR/aligned.apk"
 "$BT/apksigner" verify "$APK_OUT"
 cp "$SO_PATH" "$OUT_DIR/libdouma_android.so"

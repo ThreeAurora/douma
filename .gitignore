@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 /tests/test.txt
 /Douma-source-package.zip
+
+*.keystore
+*.jks
+*.p12
