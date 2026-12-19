@@ -104,7 +104,6 @@ java -jar "$NPATCH_JAR" \
     --force \
     --embed "$MODULE_APK" \
     --sigbypasslv "$SIGBYPASS_LEVEL" \
-    --outputLog false \
     --output "$WORK_DIR" \
     "$BASE_APK"
 
