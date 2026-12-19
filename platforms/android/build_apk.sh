@@ -45,8 +45,22 @@ fi
 echo "[2/6] Resolving compile-only Xposed API jar (api-82.jar)"
 XPOSED_JAR="${XPOSED_API_JAR:-$BUILD_DIR/api-82.jar}"
 if [[ ! -f "$XPOSED_JAR" ]]; then
-    curl -fsSL --retry 3 -o "$XPOSED_JAR" \
-        "https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar"
+    # The artifact only lived on JCenter, which is gone; Maven Central returns 404.
+    # Try mirrors in order and fail clearly if none has it.
+    fetched=0
+    for url in \
+        "https://maven.aliyun.com/repository/public/de/robv/android/xposed/api/82/api-82.jar" \
+        "https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar"; do
+        if curl -fsSL --retry 3 -o "$XPOSED_JAR" "$url"; then
+            fetched=1
+            break
+        fi
+        rm -f "$XPOSED_JAR"
+    done
+    if [[ "$fetched" != "1" ]]; then
+        echo "Error: failed to download api-82.jar (de.robv.android.xposed:api:82); set XPOSED_API_JAR to a local copy." >&2
+        exit 1
+    fi
 fi
 
 echo "[3/6] Compiling resources and AndroidManifest.xml"
