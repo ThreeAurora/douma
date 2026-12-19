@@ -84,8 +84,29 @@ jobs:
           mkdir -p "${{ runner.temp }}/doubao-installer"
           installer="${{ runner.temp }}/doubao-installer/DoubaoIME_Installer_${DOUBAO_VERSION}_release.exe"
           if [[ ! -f "$installer" ]]; then
-            curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
-              --output "$installer" "$DOUBAO_INSTALLER_URL"
+            # The CDN resets long-lived connections from GitHub-hosted runners,
+            # so resume with Range requests until the full file is on disk.
+            expected=$(curl -fsSLI --retry 3 --connect-timeout 30 "$DOUBAO_INSTALLER_URL" \
+              | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}')
+            for attempt in $(seq 1 15); do
+              if curl --fail --location --show-error --connect-timeout 30 \
+                  --speed-time 60 --speed-limit 5000 \
+                  -C - --output "$installer" "$DOUBAO_INSTALLER_URL"; then
+                echo "download attempt $attempt finished"
+              else
+                echo "download attempt $attempt interrupted; resuming"
+              fi
+              size=$(stat -c %s "$installer" 2>/dev/null || echo 0)
+              if [[ "$expected" -le 0 || "$size" -eq "$expected" ]]; then
+                break
+              fi
+              sleep 5
+            done
+            size=$(stat -c %s "$installer" 2>/dev/null || echo 0)
+            if [[ "$size" -le 0 || ( "$expected" -gt 0 && "$size" -ne "$expected" ) ]]; then
+              echo "Error: incomplete installer download ($size of ${expected:-unknown} bytes)" >&2
+              exit 1
+            fi
           fi
 
       - name: Embed Douma.exe into official Doubao IME installer
