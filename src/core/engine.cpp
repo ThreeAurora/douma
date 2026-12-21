@@ -37,7 +37,13 @@ std::vector<Choice> Engine::Compose(const Query& query) const {
             if (IsPlain(base, i)) request.cached_native_words.push_back(base.words[i]);
     }
     const CandidatePipeline pipeline(scheme_, table_, &aux_, &index_);
-    auto plan = pipeline.Evaluate(request);
+    return MergeCandidates(current, pipeline.Evaluate(request), query.page_size);
+}
+
+std::vector<Choice> MergeCandidates(const Snapshot& current, InsertionPlan plan,
+                                    std::size_t page_size) {
+    static const std::vector<std::string> empty;
+    const auto& native = current.state == NativeState::Ready ? current.words : empty;
 
     // Promote a matching plain native item without losing its original selection ID.
     // Native homographs may have distinct actions, so preserve all native slots.
@@ -87,7 +93,7 @@ std::vector<Choice> Engine::Compose(const Query& query) const {
             result.push_back({native[i], i});
     }
     // Keep native #1 visible without dropping the overflow from later pages.
-    const auto page = query.page_size && query.page_size <= 64 ? query.page_size : 9;
+    const auto page = page_size && page_size <= 64 ? page_size : 9;
     if (!native.empty() && page > 1 && result.size() > page) {
         const auto top = std::find_if(result.begin(), result.end(),
                                       [](const Choice& item) { return item.native_index == 0; });

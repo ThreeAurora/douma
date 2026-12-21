@@ -7,9 +7,11 @@ add_library(douma_core STATIC
     src/core/code_table.cpp
     src/core/engine.cpp
     src/core/import.cpp
+    src/core/personal_table.cpp
     src/core/table_cache.cpp
     src/core/packed_table.cpp
     src/core/profile.cpp
+    src/core/profile_library.cpp
     src/core/pipeline.cpp
     src/core/scheme.cpp
     src/core/session.cpp
@@ -98,10 +100,11 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
             endif()
             add_executable(Douma WIN32
                 platforms/windows/host/tray_main.cpp
+                platforms/windows/host/profile_dialog.cpp
                 platforms/windows/host/host_runtime.cpp
                 "${DOUMA_TRAY_RES_INPUT}")
             target_include_directories(Douma PRIVATE platforms/windows/host)
-            target_link_libraries(Douma PRIVATE douma::windows user32 kernel32 shell32 advapi32 imm32)
+            target_link_libraries(Douma PRIVATE douma::windows user32 kernel32 shell32 advapi32 imm32 comdlg32)
             if(NOT MSVC)
                 target_link_options(Douma PRIVATE -static -static-libgcc -static-libstdc++ -municode -Wl,--subsystem,windows)
             endif()
@@ -123,6 +126,8 @@ if(DOUMA_ANDROID_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
 endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    add_executable(edits_bench EXCLUDE_FROM_ALL benchmarks/edits.cpp)
+    target_link_libraries(edits_bench PRIVATE douma::core)
     add_executable(lookup_bench EXCLUDE_FROM_ALL benchmarks/lookup.cpp)
     target_link_libraries(lookup_bench PRIVATE douma::core)
     add_executable(compose_bench EXCLUDE_FROM_ALL benchmarks/compose.cpp)
@@ -130,7 +135,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_executable(compose_diff EXCLUDE_FROM_ALL benchmarks/compose_diff.cpp)
     target_link_libraries(compose_diff PRIVATE douma::core)
     if(BUILD_TESTING)
-        foreach(test IN ITEMS core_tests engine_tests session_tests)
+        foreach(test IN ITEMS core_tests engine_tests session_tests profile_library_tests)
             add_executable(${test} tests/${test}.cpp)
             target_link_libraries(${test} PRIVATE douma::core)
             add_test(NAME ${test} COMMAND ${test})

@@ -9,6 +9,17 @@ final class DoumaProfileFiles {
     final File customDir;
 
     DoumaProfileFiles(File externalDir, File privateDir) {
+        this(externalDir, privateDir, "");
+    }
+
+    DoumaProfileFiles(File externalDir, File privateDir, String active) {
+        if (active == null) throw new IllegalArgumentException("Invalid profile marker");
+        if (!active.isEmpty()) {
+            // The native library validates the marker before returning its name.
+            File selected = new File(privateDir, "profiles/p-" + active);
+            tableDir = rulesDir = customDir = selected;
+            return;
+        }
         tableDir = firstContaining(externalDir, privateDir, "code_table.txt");
         rulesDir = tableDir != null ? tableDir
                 : firstContaining(externalDir, privateDir, "scheme.ini");

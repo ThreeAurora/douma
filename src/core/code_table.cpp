@@ -1,5 +1,5 @@
 #include "core/code_table.h"
-#include "core/packed_table.h"
+#include "core/personal_table.h"
 
 #include "common/utf8.h"
 
@@ -26,7 +26,7 @@ std::size_t ShortSlot(std::string_view code) {
 
 }  // namespace
 
-std::size_t CodeTable::size() const { return data_ ? data_->count : 0; }
+std::size_t CodeTable::size() const { return personal_ ? personal_->count : (data_ ? data_->count : 0); }
 std::size_t CodeTable::packed_bytes() const { return data_ ? data_->bytes.size() : 0; }
 
 void CodeTable::Install(std::vector<TableEntry> loaded) {
@@ -48,6 +48,7 @@ void CodeTable::Install(std::vector<TableEntry> loaded) {
 }
 
 void CodeTable::Publish(std::shared_ptr<const PackedTable> data) {
+    personal_.reset();
     data_ = std::move(data);
     loaded_ = true;
     last_write_time_ = {};
@@ -95,7 +96,23 @@ std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t li
 template<class Word>
 std::vector<Word> CodeTable::LookupImpl(std::string_view code, std::size_t limit,
                                          bool exclude_abbreviated) const {
-    if (code.empty() || !limit || !data_) return {};
+    if (code.empty() || !limit) return {};
+    if (personal_) {
+        if (limit <= 3 && code.size() <= 3) {
+            const auto it = personal_->short_words.find(code);
+            if (it != personal_->short_words.end()) {
+                const auto& words = it->second[exclude_abbreviated];
+                return {words.begin(), words.begin() + std::min(limit, words.size())};
+            }
+        } else {
+            const auto it = personal_->groups.lower_bound(code);
+            if (it != personal_->groups.end() && it->first.starts_with(code)) {
+                auto words = personal_->Lookup(data_.get(), code, limit, exclude_abbreviated);
+                return {words.begin(), words.end()};
+            }
+        }
+    }
+    if (!data_) return {};
     const auto& table = *data_;
     if (limit <= 3 && code.size() <= 3) {
         const auto slot = ShortSlot(code);

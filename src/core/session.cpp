@@ -106,9 +106,9 @@ void InputSession::Render() {
     revision_ = NextId();
 }
 
-CandidatePage InputSession::Page() const {
+CandidatePage InputSession::Page(std::size_t window) const {
     const auto start = page_ * query_.page_size;
-    const auto end = std::min(choices_.size(), start + query_.page_size);
+    const auto end = std::min(choices_.size(), start + (window ? std::min<std::size_t>(window, 256) : query_.page_size));
     return {revision_, page_, choices_.size(), {choices_.begin() + start, choices_.begin() + end},
             pending_ ? NativeState::Pending : query_.current.state};
 }

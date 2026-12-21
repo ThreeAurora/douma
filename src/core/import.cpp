@@ -1,5 +1,5 @@
 #include "core/code_table.h"
-#include "core/packed_table.h"
+#include "core/personal_table.h"
 #include "common/utf8.h"
 
 #include "common/unicode.h"
@@ -124,16 +124,7 @@ bool ParseRime(std::string_view line, TableEntry& row) {
 }
 }  // namespace
 
-bool CodeTable::LoadFromStream(std::istream& input) {
-    return ReadRows(input, ImportFormat::Table, true).has_value();
-}
-
-ImportReport CodeTable::Import(std::istream& input, ImportFormat format) {
-    return ReadRows(input, format, false).value_or(ImportReport{format});
-}
-
-std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportFormat format,
-                                                bool allow_empty) {
+std::optional<std::string> DecodeDictionary(std::istream& input) {
     if (input.peek() == 0xff || input.peek() == 0xfe) {
         const bool little = input.get() == 0xff;
         if (input.get() != (little ? 0xfe : 0xff)) return std::nullopt;
@@ -147,7 +138,29 @@ std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportForma
         };
         std::string utf8;
         if (!common::FromUtf16(bytes.size() / 2, unit, utf8)) return std::nullopt;
-        std::istringstream decoded(utf8);
+        if (!common::ValidUtf8(utf8)) return std::nullopt;
+        return utf8;
+    }
+    std::string text((std::istreambuf_iterator<char>(input)), {});
+    common::StripUtf8Bom(text);
+    if (input.bad() || !common::ValidUtf8(text)) return std::nullopt;
+    return text;
+}
+
+bool CodeTable::LoadFromStream(std::istream& input) {
+    return ReadRows(input, ImportFormat::Table, true).has_value();
+}
+
+ImportReport CodeTable::Import(std::istream& input, ImportFormat format) {
+    return ReadRows(input, format, false).value_or(ImportReport{format});
+}
+
+std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportFormat format,
+                                                bool allow_empty) {
+    if (input.peek() == 0xff || input.peek() == 0xfe) {
+        auto utf8 = DecodeDictionary(input);
+        if (!utf8) return std::nullopt;
+        std::istringstream decoded(*utf8);
         return ReadRows(decoded, format, allow_empty);
     }
     ImportReport report{format};
@@ -224,31 +237,70 @@ std::optional<ImportReport> CodeTable::ReadRows(std::istream& input, ImportForma
 }
 
 bool CodeTable::ApplyOverrides(std::istream& input) {
-    CodeTable edits;
-    const auto report = edits.ReadRows(input, ImportFormat::Table, true);
-    if (!report || report->skipped) return false;
-    if (!edits.size()) return true;
-
-    // Merge non-owning views while both immutable pools are alive. Replace an
-    // entire code group and retain the relative order of the other entries.
-    std::vector<PackedTable::Entry> merged;
-    merged.reserve(size() + edits.size());
-    std::size_t base = 0;
-    auto keep = [&] {
-        auto row = data_->At(base++);
-        row.order += report->accepted;
-        merged.push_back(row);
-    };
-    for (std::size_t i = 0; i < edits.size(); ++i) {
-        auto edit = edits.data_->At(i);
-        if (edit.code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != edit.code.npos)
+    if (!input.good()) return false;
+    auto text = DecodeDictionary(input);
+    if (!text) return false;
+    std::istringstream lines(std::move(*text));
+    std::map<std::string, PersonalTable::Group> replacements;
+    std::vector<TableEntry> operations;
+    std::size_t order = 0;
+    for (std::string line; std::getline(lines, line);) {
+        line = TrimAscii(line);
+        if (line.empty() || line.front() == '#') continue;
+        TableEntry row;
+        auto sep = line.find_first_of("= \t");
+        const bool ranked = sep != line.npos && line[sep] == '=';
+        const bool hide = line.front() == '-';
+        if (ranked) {
+            if (!ParsePhrase(line, row) || row.weight >= 0) return false;
+        } else if (hide) {
+            if (sep == line.npos || sep == 0) return false;
+            row.code = line.substr(1, sep - 1);
+            row.text = TrimAscii(line.substr(sep));
+        } else if (!ParseTable(line, row)) return false;
+        if (row.code.empty() || row.text.empty() ||
+            row.code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != row.code.npos)
             return false;
-        while (base < size() && data_->Code(base) < edit.code) keep();
-        while (base < size() && data_->Code(base) == edit.code) ++base;
-        merged.push_back(edit);
+        row.order = order++;
+        if (ranked || hide) operations.push_back(std::move(row));
+        else replacements[row.code].push_back(std::move(row));
     }
-    while (base < size()) keep();
-    Publish(PackedTable::Build(merged));
+    if (!order) return true;
+    auto next = std::make_shared<PersonalTable>();
+    next->orders = order;
+    if (personal_) {
+        next->groups = personal_->groups;
+        next->orders += personal_->orders;
+        for (auto& [code, group] : next->groups)
+            for (auto& row : group) row.order += order;
+    }
+    for (auto& [code, group] : replacements) {
+        std::stable_sort(group.begin(), group.end(),
+            [](const auto& a, const auto& b) { return a.weight > b.weight; });
+        next->groups[code] = std::move(group);
+    }
+    // Apply positional commands after whole-group replacements. Copy only
+    // the exact base rows affected, never the longer prefix completions.
+    for (auto& edit : operations) {
+        auto [it, fresh] = next->groups.try_emplace(edit.code);
+        auto& group = it->second;
+        if (fresh) {
+            for (auto i = FirstRow(data_.get(), edit.code);
+                 data_ && i < data_->count && data_->Code(i) == edit.code; ++i) {
+                const auto row = data_->At(i);
+                group.push_back({edit.code, std::string(row.text), row.weight,
+                                 row.order + next->orders});
+            }
+        }
+        std::erase_if(group, [&](const auto& row) { return row.text == edit.text; });
+        if (!edit.weight) continue;
+        const auto pos = std::min<std::size_t>(-edit.weight - 1, group.size());
+        edit.weight = 0;
+        group.insert(group.begin() + pos, std::move(edit));
+    }
+    next->Index(data_.get());
+    personal_ = std::move(next);
+    loaded_ = true;
     return true;
 }
 }  // namespace douma::core

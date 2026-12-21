@@ -120,5 +120,12 @@ int main() {
     CHECK(adapter.Page().items.at(0).text == "𠮷" && adapter.Page().items.at(1).text == "吉");
     CHECK(fs::remove(cache) && fs::remove(dir));
 
+    AndroidAdapter bar(custom, 2);
+    CHECK(bar.ApplyNativeSnapshot(bar.UpdateComposition("ab"), {{"甲"}, {"乙"}, {"丙"}}));
+    const auto first = bar.Page();
+    const auto all = bar.Page(256);
+    CHECK(first.items.size() == 2 && all.items.size() == 4 && first.revision == all.revision);
+    CHECK(bar.OriginalNativeIndex(all.items.back()) == 2);
+    CHECK(bar.GoToPage(first.revision, 1) && bar.Page().items.front().text == "乙");
     return 0;
 }

@@ -7,11 +7,13 @@
 
 #include "core/aux_table.h"
 #include "core/code_table.h"
-#include "core/pipeline.h"
-#include "core/profile.h"
+#include "core/engine.h"
+#include "core/profile_library.h"
 #include "doubao_profile.h"
 #include "shared_state.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -20,7 +22,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -174,9 +175,9 @@ void ReloadDictionariesIfNeeded() {
         if (g_data && seq == g_loaded_reload_seq) return;
     }
 
-    auto next = LoadProfile(PathFromUtf8(g_shared->table_path),
-                            PathFromUtf8(g_shared->aux_path),
-                            PathFromUtf8(g_shared->scheme_path));
+    auto next = LoadActiveProfile(PathFromUtf8(g_shared->table_path),
+                                  PathFromUtf8(g_shared->aux_path),
+                                  PathFromUtf8(g_shared->scheme_path));
     std::lock_guard<std::mutex> lock(g_data_mutex);
     if (seq != g_shared->reload_seq.load(std::memory_order_acquire)) return;
     g_loaded_reload_seq = seq;
@@ -189,7 +190,6 @@ void ReloadDictionariesIfNeeded() {
 void InjectDoumaCandidates(void* ranked_result) {
     if (!ranked_result || !g_profile || !g_shared) return;
 
-    ReloadDictionariesIfNeeded();
     std::shared_ptr<const Profile> data;
     {
         std::lock_guard<std::mutex> lock(g_data_mutex);
@@ -205,7 +205,7 @@ void InjectDoumaCandidates(void* ranked_result) {
 
     // Read current native candidate pointers directly from ranked_result (+0x08 / +0x10).
     const auto* rr = static_cast<const std::uint8_t*>(ranked_result);
-    void* const* begin = nullptr;
+    void** begin = nullptr;
     void* const* end = nullptr;
     std::memcpy(&begin, rr + 0x08, sizeof(begin));
     std::memcpy(&end, rr + 0x10, sizeof(end));
@@ -216,15 +216,14 @@ void InjectDoumaCandidates(void* ranked_result) {
 
     std::vector<std::string> native_words;
     native_words.reserve(native_count < 32 ? native_count : 32);
-    std::unordered_set<std::string> existing_native;
+
     void* template_cand = native_count > 0 ? begin[0] : nullptr;
 
     for (std::size_t i = 0; i < native_count && i < 32; ++i) {
         std::string w;
-        if (ReadCandidateTextUtf8(begin[i], w)) {
-            native_words.push_back(w);
-            existing_native.insert(std::move(w));
-        }
+        // Never compact unreadable slots: every index must still refer to its original object.
+        if (!ReadCandidateTextUtf8(begin[i], w)) return;
+        native_words.push_back(std::move(w));
     }
 
     // Update or consume 4-code native snapshot cache for 5-key aux filtering.
@@ -260,19 +259,29 @@ void InjectDoumaCandidates(void* ranked_result) {
     req.expanded = false;
 
     const CandidatePipeline pipeline(data->scheme, data->table, &data->aux, nullptr);
-    const InsertionPlan plan = pipeline.Evaluate(req);
+    auto plan = pipeline.Evaluate(req);
     if (plan.items.empty()) return;
+    auto choices = MergeCandidates({raw, std::move(native_words)}, std::move(plan), req.page_size);
 
-    std::uint32_t insert_pos = static_cast<std::uint32_t>(plan.insert_index);
-    if (insert_pos > native_count) insert_pos = static_cast<std::uint32_t>(native_count);
-
+    // Move matching native objects with their metadata intact, before any insert
+    // can reallocate the host vector. Leave the unread tail completely untouched.
+    std::array<void*, 32> ordered{};
+    std::size_t count = 0;
+    for (const auto& item : choices) {
+        if (!item.native_index) continue;
+        if (count >= ordered.size() || *item.native_index >= req.native_count) return;
+        ordered[count++] = begin[*item.native_index];
+    }
+    if (count != req.native_count) return;
+    if (count) std::copy_n(ordered.begin(), count, begin);
+    std::uint32_t insert_pos = 0;
     std::uint64_t inserted = 0;
-    for (const auto& item : plan.items) {
-        if (item.text.empty()) continue;
-        // Avoid duplicating native #1 when yielding slot 0.
-        if (insert_pos > 0 && !native_words.empty() && item.text == native_words.front()) {
+    for (const auto& item : choices) {
+        if (item.native_index) {
+            ++insert_pos;
             continue;
         }
+        if (item.text.empty() || item.yield_native) continue;
         const std::wstring wide = Utf8ToWide(item.text);
         if (wide.empty()) continue;
 
@@ -476,6 +485,8 @@ DWORD WINAPI InitAndWatchThread(LPVOID) {
         if (g_shared->unload_requested.load(std::memory_order_acquire) != 0) break;
         if (unload_ev && WaitForSingleObject(unload_ev, 100) == WAIT_OBJECT_0) break;
         if (!unload_ev) Sleep(100);
+        // The watcher owns disk I/O. Input callbacks only take an immutable snapshot.
+        ReloadDictionariesIfNeeded();
     }
     if (unload_ev) CloseHandle(unload_ev);
 

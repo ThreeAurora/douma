@@ -216,6 +216,29 @@ void TestProfileImport() {
     EXPECT(table.Lookup("a", 1).at(0) == "甲" && table.Lookup("z", 1).at(0) == "末");
 }
 
+void TestPersonalEntries() {
+    CodeTable t;
+    std::istringstream base("vgrf 中国 90\nvgrf 中果 30\nvgrf 众国 10\nvgrfx 长码\na 甲\nab 乙\n");
+    EXPECT(t.Import(base).accepted == 6);
+    const auto original = t;
+    std::istringstream changes("vgrf=2,中国人\nvgrf=1,众国\n-vgrf 中果\na=1,乙\nxy=4,𠮷\n");
+    EXPECT(t.ApplyOverrides(changes));
+    EXPECT(t.Lookup("vgrf", 9) == std::vector<std::string>({"众国", "中国", "中国人", "长码"}));
+    EXPECT(t.Lookup("a", 3) == std::vector<std::string>({"乙", "甲"}));
+    EXPECT(t.Lookup("a", 3) == t.Lookup("a", 9));
+    EXPECT(t.Lookup("xy", 3, true).at(0) == "𠮷");
+    EXPECT(original.Lookup("vgrf", 1).at(0) == "中国");
+    EXPECT(t.size() == 8);
+    std::istringstream invalid("vgrf=1,错误\nxy=0,错误\n");
+    EXPECT(!t.ApplyOverrides(invalid));
+    EXPECT(t.Lookup("vgrf", 1).at(0) == "众国");
+    std::istringstream more("ab 旧\nab 新 2\nab=2,插入\n-xy 𠮷\n");
+    EXPECT(t.ApplyOverrides(more));
+    EXPECT(t.Lookup("xy", 3).empty());
+    EXPECT(t.Lookup("ab", 4) == std::vector<std::string>({"新", "插入", "旧"}));
+    EXPECT(t.Lookup("vgrf", 1).at(0) == "众国");
+}
+
 void TestRawFormats() {
     CodeTable table;
     std::istringstream reversed("# 小鹤原表\ninvalid\n中国  Vgrf\n中国人 vgrfrf\n重国 vgrf\n");
@@ -624,6 +647,7 @@ int main() {
     TestCodeTableAndAliasExcludesAbbreviated();
     TestShortCache();
     TestProfileImport();
+    TestPersonalEntries();
     TestRawFormats();
     TestFourLetterRanges();
     TestDictionaryFiles();

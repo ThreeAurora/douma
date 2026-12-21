@@ -61,7 +61,7 @@ public:
                              const std::vector<NativeCandidateInput>& snapshot);
     bool NativeUnavailable(std::uint64_t request_id);
 
-    core::CandidatePage Page() const;
+    core::CandidatePage Page(std::size_t window = 0) const;
     bool GoToPage(std::uint64_t revision, std::size_t page);
     std::optional<core::Choice> SelectSlot(std::uint64_t revision, std::size_t slot);
     // Touch 2/3 overlay key selection (index 0=1st/Space, 1=2nd, 2=3rd).

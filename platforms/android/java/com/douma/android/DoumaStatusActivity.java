@@ -112,8 +112,9 @@ public final class DoumaStatusActivity extends Activity {
         sb.append("   • Android 兼容优化（MIUI 字体回退缓存、重签名版短信验证码登录兜底）\n");
         sb.append("5. 自定义码表与配置（升级保留）：\n");
         sb.append("   scheme.ini 首行可写 preset=jde、generic 或 empty（只用自定义词条）。\n");
-        sb.append("   custom_entries.txt 每行写小写编码、词和可选权重，以空格分隔，同码整组替换。\n");
-        sb.append("   可放置 code_table.txt / custom_entries.txt / aux1.tsv / scheme.ini / config.properties 至：\n");
+        sb.append("   在「设置 → 关于 → 豆码 · 方案与个人词库」导入、切换或导出方案。\n");
+        sb.append("   个人词条示例：vgrf=2,中国人 插入第二位，-vgrf 中国 屏蔽，vgrf 中国 整组替换。\n");
+        sb.append("   默认目录可放置 code_table.txt / custom_entries.txt / aux1.tsv / scheme.ini / config.properties 至：\n");
         sb.append("   • 外部目录：Android/data/").append(TARGET_PKG).append("/files/douma/\n");
         sb.append("   • 私有目录：/data/data/").append(TARGET_PKG).append("/files/douma/\n");
         sb.append("   基础码表依次使用外部、私有、内置版本。自定义词条单独查找，外部优先，可只放词条文件。\n");

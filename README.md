@@ -15,23 +15,31 @@
 | 宿主 | `Douma.exe` 单文件托盘（内嵌 hook DLL、码表资源、UAC 清单）；另有控制台版 `DoumaHost.exe` | 独立 Xposed / LSPosed / NPatch 模块 `Douma-android-arm64.apk`（含 `libdouma_android.so`、内置简单鹤码表与状态自检页）；另提供基于 NPatch CLI 的整合版构建脚本与受控 CI 流水线 |
 | 适配版本 | 豆包输入法 **1.2.0.15**（PE `timestamp 0x6b24ed48`、`SizeOfImage 0x027b8000` 精确匹配，不匹配时安全跳过） | 豆包输入法 **1.5.10** 的 `KeyboardJni` / `InputConnectionWrapper` 布局 |
 | 挂接方式 | 把 `douma_service_hook.dll` 注入 `ImeService.exe`，在 `Engine::UpdateResult` 返回前向 `ranked_result` 插入码表候选 | Hook `KeyboardJni.notifyCandidateBarSnapshot`（改写候选数组及按下标对应的元数据数组）、`onCandidateBarItemButtonUp`、`onFunctionKeyUp`、`DoCommit`、`InputConnectionWrapper.commitText` |
-| 交互 | 托盘菜单：启用/暂停、仅挂接单字、全拼简句模式、开机自启（计划任务）、编辑自定义词条、重新加载码表、打开码表目录、退出（安全卸载） | 点击候选 / 空格 / 提交时把显示槽位映射回原生下标，或把自定义文字替换进 `DoCommit` / `commitText` |
+| 交互 | 托盘菜单：启用/暂停、仅挂接单字、全拼简句模式、开机自启（计划任务）、方案与个人词库、重新加载码表、打开码表目录、退出（安全卸载） | 点击候选 / 空格 / 提交时把显示槽位映射回原生下标，或把自定义文字替换进 `DoCommit` / `commitText` |
 | 词库 | `%LOCALAPPDATA%\Douma\data\` 下 `code_table.txt`、`custom_entries.txt`、`aux1.tsv`、`scheme.ini`（已存在则不覆盖，可手改） | 优先外部目录 `Android/data/com.bytedance.android.doubaoime/files/douma/`，其次私有目录 `/data/data/com.bytedance.android.doubaoime/files/douma/`（支持 `code_table.txt`、`custom_entries.txt`、`aux1.tsv`、`scheme.ini`、`config.properties` 自动热重载）；均无则回退 APK 内置 `assets/douma/` |
 
 ## 跨平台方案目录
 
-将[示例目录](examples/profile/)中的文件复制到上表的词库目录即可试用。请先备份同名文件。Windows 在托盘点「重新加载码表」，Android 在输入时约每 5 秒检查一次文件变化。输入 `ji` 应看到「𠮷、吉」，输入 `abc` 仍有「保留」。实际位置还受原生候选和单字模式影响。
+Windows 从托盘打开「方案与个人词库」，Android 从豆包「设置 → 关于 → 豆码 · 方案与个人词库」进入。
+导入时填写新方案名，普通码表可选通用或简单鹤，预览显示基础词条数和跳过行数。同名方案不会被覆盖。
+导出为 `.douma` 文件，包含基础码表、辅助码、方案规则和个人词条，不含设备设置和缓存。另一端可用新方案名导入，文件上限 128 MiB。
+新方案保存在数据目录的 `profiles/p-方案名/`，Android 使用豆包私有目录。`active.txt` 记录当前方案名，切回「默认目录」后恢复原来的文件优先级。
+归档将非当前方案移到 `archive/` 并保留文件。建议先导出备份，恢复时重新导入。
+个人词条每行一条，`vgrf=2,中国人` 插入或移动到第 2 位，`vgrf=1,中国人` 置顶，`-vgrf 中国人` 屏蔽该码下的词条。
+先应用整组覆盖，再按行执行插入和屏蔽，超出当前长度的位次追加到末尾。清空编辑框并保存可恢复基础码表。
+
+将[示例目录](examples/profile/)中的文件复制到上表的词库目录即可试用。请先备份同名文件。Windows 在托盘点「重新加载码表」，Android 在输入时约每 5 秒后台检查一次文件变化，在两次组码之间切换。输入 `ji` 应看到「𠮷、吉」，输入 `abc` 仍有「保留」。实际位置还受原生候选和单字模式影响。
 
 | 文件 | 作用 |
 |---|---|
 | `scheme.ini` | 首行写 `preset=jde`（默认简单鹤）、`preset=generic`（通用码表）或 `preset=empty`（忽略基础表，仅使用自定义词条）。兼容键名 `scheme_preset`。其他规则写在预设之后。 |
 | `code_table.txt` | 基础码表，格式自动识别，见下文。普通模式至少需要一条有效记录，跳过无效行。 |
-| `custom_entries.txt` | 可选。每行写小写英文字母编码、词、可选整数权重，以空格或制表符分隔。整组替换相同编码，其他编码保留。权重高者在前，同权按文件顺序。删除某组再重载即可恢复基础表的对应词条。 |
+| `custom_entries.txt` | 可选。除按位次插入和屏蔽外，原有的「小写编码 词 可选整数权重」仍整组替换相同编码。权重高者在前，同权按文件顺序。 |
 | `aux1.tsv` | 可选的辅助码数据。需要辅助码筛选时一并复制。 |
 
-两份词表支持 UTF-8 和**带 BOM** 的 UTF-16LE / BE。配置与辅助码使用 UTF-8。词表编码损坏、未知预设或自定义词条含无效行时，重载保留上一次成功加载的方案。Windows 可在托盘点「编辑自定义词条」，保存后再重载。
+两份词表支持 UTF-8 和**带 BOM** 的 UTF-16LE / BE。配置与辅助码使用 UTF-8。词表编码损坏、未知预设或自定义词条含无效行时，重载保留上一次成功加载的方案。在两端管理界面保存个人词条后自动重载。
 
-Android 按**外部目录 → 私有目录 → APK 内置**的顺序选择基础码表。`scheme.ini` 和 `aux1.tsv` 跟随基础码表。使用内置表时，可在外部或私有目录提供 `scheme.ini`，外部优先。
+默认方案下，Android 按**外部目录 → 私有目录 → APK 内置**的顺序选择基础码表。`scheme.ini` 和 `aux1.tsv` 跟随基础码表。使用内置表时，可在外部或私有目录提供 `scheme.ini`，外部优先。
 
 `custom_entries.txt` 单独查找，先外部、后私有，只使用找到的第一份。只在外部目录放这个文件，就能覆盖私有或内置基础码表。删除它后会恢复私有词条，两处都没有时只用基础表。
 
@@ -47,9 +55,9 @@ Android 按**外部目录 → 私有目录 → APK 内置**的顺序选择基础
 | `vgrf⇥中国 中果` | 一个编码对应两个候选，按从左到右的顺序排列 |
 | `vgrf⇥中国 中果⇥10` | 作为一个带空格的词条，权重为 10 |
 
-仅在两列 TSV 的候选以空格分隔且各项都以非 ASCII 字符开头时自动拆分。要保留中文正文中的空格，可加第三列权重（例如 0）或使用空格分隔编码与正文。`custom_entries.txt` 保持原有单行单词条写法。
+仅在两列 TSV 的候选以空格分隔且各项都以非 ASCII 字符开头时自动拆分。要保留中文正文中的空格，可加第三列权重（例如 0）或使用空格分隔编码与正文。`custom_entries.txt` 不自动拆分候选。
 
-首次加载会生成基础码表缓存。Windows 位于方案目录的 `cache/dictionary.bin`，Android 位于豆包私有目录的 `cache/douma/dictionary.bin`。每次加载仍读取源文件核对内容，命中后直接读取紧凑词条、UTF-8 字符池、短码索引和四码位图，跳过基础表的文本解析、排序与索引构建。修改自定义词条、辅助码或方案规则无需重写基础表缓存。有自定义词条时，在内存中合并并重建合并表的索引。
+首次加载会生成基础码表缓存。Windows 位于方案目录的 `cache/dictionary.bin`，Android 位于豆包私有目录的 `cache/douma/dictionary.bin`。每次加载仍读取源文件核对内容，命中后直接读取紧凑词条、UTF-8 字符池、短码索引和四码位图，跳过基础表的文本解析、排序与索引构建。修改自定义词条、辅助码或方案规则无需重写基础表缓存。个人词库独立保存修改过的编码组，只为受影响的一至三码前缀生成候选缓存。
 
 缓存内容包含基础词条，无需随方案复制。缓存缺失、版本过旧或损坏时会从原文件重建，目录不可写时仍能使用文本码表。超过 128 MiB 的源文件或缓存、超过 200 万条的基础表不写缓存。不要删除原始词表。
 

@@ -176,7 +176,7 @@ public final class DoumaCore implements AutoCloseable {
               int pageSize, boolean singleChar, long[] outReport, String cachePath) {
         ensureNativeLoaded();
         this.cachePath = cachePath;
-        this.pageSize = pageSize > 0 ? pageSize : 9;
+        this.pageSize = pageSize > 0 && pageSize <= 64 ? pageSize : 9;
         this.handle = nativeCreate(table, aux, rules, custom,
                 this.pageSize, singleChar, outReport, cachePath);
         if (this.handle == 0) {
@@ -214,10 +214,19 @@ public final class DoumaCore implements AutoCloseable {
     }
 
     public synchronized CandidatePage getPage() {
+        return readWindow(pageSize);
+    }
+
+    // The scrollable host bar takes one snapshot, including overflow past the first page.
+    synchronized CandidatePage getBar() {
+        return readWindow(256);
+    }
+
+    private CandidatePage readWindow(int capacity) {
         if (handle == 0) return new CandidatePage(0, 0, 0, new Choice[0]);
         long[] meta = new long[3];
-        int[] nativeIdx = new int[pageSize];
-        boolean[] yieldFlags = new boolean[pageSize];
+        int[] nativeIdx = new int[capacity];
+        boolean[] yieldFlags = new boolean[capacity];
         String[] texts = nativeGetPageTexts(handle, meta, nativeIdx, yieldFlags);
         Choice[] items = new Choice[texts.length];
         for (int i = 0; i < texts.length; ++i) {
@@ -241,6 +250,15 @@ public final class DoumaCore implements AutoCloseable {
             handle = 0;
         }
     }
+
+    static native String activeProfile(String root);
+    static native String[] profiles(String root);
+    static native boolean selectProfile(String root, String name, boolean archive);
+    static native boolean importProfile(String root, String name, byte[] bytes, boolean jde,
+                                        byte[] defaultAux, long[] report);
+    static native byte[] exportProfile(byte[] table, byte[] aux, byte[] rules, byte[] custom);
+    static native String readEntries(String path);
+    static native boolean saveEntries(String path, String text);
 
     private static native long nativeCreate(byte[] table, byte[] aux,
             byte[] rules, byte[] custom, int pageSize, boolean singleChar, long[] outReport, String cachePath);

@@ -42,7 +42,7 @@ public:
                      std::vector<NativeKind> kinds = {});
     bool NativeUnavailable(std::uint64_t request);
 
-    CandidatePage Page() const;
+    CandidatePage Page(std::size_t window = 0) const;
     bool GoTo(std::uint64_t revision, std::size_t page);
     std::optional<Choice> Select(std::uint64_t revision, std::size_t slot);
     std::optional<Choice> Select(std::uint64_t revision, SelectionKey key);

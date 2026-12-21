@@ -13,6 +13,17 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test profile management through JNI
+        if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++20 -O2 -shared -fPIC -Isrc -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            platforms/android/android_adapter.cpp platforms/android/douma_jni.cpp \
+            build/libdouma_core.a -o build/libdouma_android.so
+          java_src=platforms/android/java/com/douma/android
+          javac -encoding UTF-8 -d build/classes "$java_src/DoumaCore.java" "$java_src/DoumaProfileFiles.java" \
+            tests/DoumaProfileFilesTest.java tests/DoumaLibraryTest.java
+          java -ea -Djava.library.path=build -cp build/classes com.douma.android.DoumaProfileFilesTest
+          java -ea -Djava.library.path=build -cp build/classes com.douma.android.DoumaLibraryTest
   android:
     runs-on: ubuntu-latest
     steps:

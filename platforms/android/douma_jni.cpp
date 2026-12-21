@@ -1,3 +1,5 @@
+#include "core/profile_library.h"
+#include <sstream>
 // JNI bridge for libdouma_android.so (Android NDK / ARM64).
 // Exposes douma::android::AndroidAdapter to Java (com.douma.android.DoumaCore).
 #include "android_adapter.h"
@@ -6,6 +8,7 @@
 
 #include <jni.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -65,6 +68,78 @@ AndroidAdapter* FromHandle(jlong handle) {
 }  // namespace
 
 extern "C" {
+JNIEXPORT jstring JNICALL Java_com_douma_android_DoumaCore_activeProfile(
+    JNIEnv* env, jclass, jstring root) {
+    auto name = ProfileLibrary(FromJString(env, root)).Active();
+    return name ? ToJString(env, *name) : nullptr;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_com_douma_android_DoumaCore_profiles(
+    JNIEnv* env, jclass, jstring root) {
+    auto names = ProfileLibrary(FromJString(env, root)).Names();
+    auto result = env->NewObjectArray(names.size(), env->FindClass("java/lang/String"), nullptr);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        auto name = ToJString(env, names[i]);
+        env->SetObjectArrayElement(result, i, name);
+        env->DeleteLocalRef(name);
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_selectProfile(
+    JNIEnv* env, jclass, jstring root, jstring name, jboolean archive) {
+    ProfileLibrary library(FromJString(env, root));
+    auto key = FromJString(env, name);
+    return archive ? library.Archive(key) : library.Select(key);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_importProfile(
+    JNIEnv* env, jclass, jstring root, jstring name, jbyteArray bytes, jboolean jde,
+    jbyteArray default_aux, jlongArray report) {
+    auto source = FromBytes(env, bytes);
+    const bool plain_jde = jde && !source.starts_with("DOUMA/");
+    auto files = ProfileFiles::Import(std::move(source), jde);
+    if (files && plain_jde) files->aux = FromBytes(env, default_aux);
+    if (!files) return false;
+    if (name) return ProfileLibrary(FromJString(env, root)).Install(FromJString(env, name), *files);
+    ImportReport summary{};
+    if (!files->Build(&summary)) return false;
+    WriteReport(env, report, summary);
+    return true;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_douma_android_DoumaCore_exportProfile(
+    JNIEnv* env, jclass, jbyteArray table, jbyteArray aux, jbyteArray rules, jbyteArray custom) {
+    ProfileFiles files{FromBytes(env, table), FromBytes(env, aux), FromBytes(env, rules),
+                       FromBytes(env, custom)};
+    if (!files.Build()) return nullptr;
+    auto bytes = files.Pack();
+    if (bytes.empty()) return nullptr;
+    auto result = env->NewByteArray(bytes.size());
+    if (result) env->SetByteArrayRegion(result, 0, bytes.size(), reinterpret_cast<const jbyte*>(bytes.data()));
+    return result;
+}
+
+JNIEXPORT jstring JNICALL Java_com_douma_android_DoumaCore_readEntries(
+    JNIEnv* env, jclass, jstring path) {
+    auto file = FromJString(env, path);
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec) && !ec) return ToJString(env, "");
+    auto bytes = ReadFileBytes(file);
+    if (!bytes || bytes->size() > 4 * 1024 * 1024) return nullptr;
+    std::istringstream input(std::move(*bytes));
+    auto text = DecodeDictionary(input);
+    return text ? ToJString(env, *text) : nullptr;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_douma_android_DoumaCore_saveEntries(
+    JNIEnv* env, jclass, jstring path, jstring text) {
+    auto bytes = FromJString(env, text);
+    if (bytes.empty() && (!text || env->GetStringLength(text))) return false;
+    std::istringstream input(bytes);
+    return CodeTable{}.ApplyOverrides(input) && SaveFileBytes(FromJString(env, path), bytes);
+}
+
 
 JNIEXPORT jlong JNICALL Java_com_douma_android_DoumaCore_nativeCreate(
     JNIEnv* env, jclass, jbyteArray table, jbyteArray aux, jbyteArray rules, jbyteArray custom,
@@ -162,7 +237,8 @@ JNIEXPORT jobjectArray JNICALL Java_com_douma_android_DoumaCore_nativeGetPageTex
     jclass str_cls = env->FindClass("java/lang/String");
     if (!adapter || !str_cls) return env->NewObjectArray(0, str_cls, nullptr);
 
-    const auto page = adapter->Page();
+    const jsize capacity = out_native_indices ? env->GetArrayLength(out_native_indices) : 0;
+    const auto page = adapter->Page(capacity);
     if (out_meta && env->GetArrayLength(out_meta) >= 3) {
         jlong meta[3] = {static_cast<jlong>(page.revision), static_cast<jlong>(page.number),
                          static_cast<jlong>(page.total)};
@@ -171,25 +247,22 @@ JNIEXPORT jobjectArray JNICALL Java_com_douma_android_DoumaCore_nativeGetPageTex
 
     const jsize count = static_cast<jsize>(page.items.size());
     jobjectArray texts = env->NewObjectArray(count, str_cls, nullptr);
-    const jsize idx_cap = out_native_indices ? env->GetArrayLength(out_native_indices) : 0;
-    const jsize yield_cap = out_yield_flags ? env->GetArrayLength(out_yield_flags) : 0;
-
+    std::array<jint, 256> indices{};
+    std::array<jboolean, 256> yields{};
     for (jsize i = 0; i < count; ++i) {
-        const auto& item = page.items[static_cast<std::size_t>(i)];
+        const auto& item = page.items[i];
         jstring s = ToJString(env, item.text);
+        if (!s) return nullptr;
         env->SetObjectArrayElement(texts, i, s);
         env->DeleteLocalRef(s);
-
-        if (i < idx_cap) {
-            const auto orig = adapter->OriginalNativeIndex(item);
-            jint v = orig ? static_cast<jint>(*orig) : -1;
-            env->SetIntArrayRegion(out_native_indices, i, 1, &v);
-        }
-        if (i < yield_cap) {
-            jboolean y = item.yield_native ? JNI_TRUE : JNI_FALSE;
-            env->SetBooleanArrayRegion(out_yield_flags, i, 1, &y);
-        }
+        const auto orig = adapter->OriginalNativeIndex(item);
+        indices[i] = orig ? static_cast<jint>(*orig) : -1;
+        yields[i] = item.yield_native ? JNI_TRUE : JNI_FALSE;
     }
+    if (capacity >= count && count)
+        env->SetIntArrayRegion(out_native_indices, 0, count, indices.data());
+    if (out_yield_flags && env->GetArrayLength(out_yield_flags) >= count && count)
+        env->SetBooleanArrayRegion(out_yield_flags, 0, count, yields.data());
     return texts;
 }
 

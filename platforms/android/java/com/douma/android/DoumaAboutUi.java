@@ -26,7 +26,7 @@ import de.robv.android.xposed.XposedBridge;
  * 1) Touch candidate overlay keys "2 / 3" (master toggle + Left-2/Right-3 vs Left-3/Right-2)
  * 2) Android compatibility optimizations (MIUI typeface cache + optional SMS-login fallback)
  *
- * Cross-platform dictionary/scheme management will be integrated separately once shared with Windows.
+ * The profile card opens the same scheme and personal dictionary format as Windows.
  */
 public final class DoumaAboutUi {
     private static final String TAG = "DoumaAndroid";
@@ -86,7 +86,12 @@ public final class DoumaAboutUi {
         View overlayCard = buildOverlayCard(ctx, d, dark);
         View compatCard = buildCompatCard(ctx, d, dark);
 
-        insertAfter(parent, anchor, overlayCard, d);
+        LinearLayout dictionary = makeCard(ctx, d, dark, "douma_profile_card");
+        dictionary.addView(makeTitle(ctx, dark, "豆码 · 方案与个人词库"));
+        dictionary.addView(makeSubtitle(ctx, d, dark, "导入、切换或导出方案，编辑个人词条"));
+        dictionary.setOnClickListener(v -> DoumaProfileUi.open(ctx));
+        insertAfter(parent, anchor, dictionary, d);
+        insertAfter(parent, dictionary, overlayCard, d);
         insertAfter(parent, overlayCard, compatCard, d);
     }
 

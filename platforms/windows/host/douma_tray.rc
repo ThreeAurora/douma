@@ -2,3 +2,26 @@
 101 RCDATA "douma_service_hook.dll"
 102 RCDATA "code_table.txt"
 103 RCDATA "aux1.tsv"
+
+#pragma code_page(65001)
+201 DIALOGEX 0, 0, 338, 246
+STYLE 0x80C800C0
+CAPTION "豆码 · 方案与个人词库"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "当前方案", 312, 10, 10, 50, 12
+    COMBOBOX 301, 62, 8, 152, 110, 0x50210003
+    PUSHBUTTON "切换", 302, 220, 7, 49, 16
+    PUSHBUTTON "归档", 303, 276, 7, 52, 16
+    LTEXT "新方案名", 313, 10, 34, 50, 12
+    EDITTEXT 304, 62, 31, 100, 16, 0x50810080
+    AUTOCHECKBOX "简单鹤", 305, 168, 32, 49, 14
+    PUSHBUTTON "导入…", 306, 220, 31, 49, 16
+    PUSHBUTTON "导出…", 307, 276, 31, 52, 16
+    LTEXT "个人词条", 308, 10, 58, 310, 12
+    LTEXT "vgrf=2,中国人 插入第 2 位，1 为置顶。-vgrf 中国 屏蔽。vgrf 中国 整组覆盖。", 314, 10, 73, 320, 20
+    EDITTEXT 309, 10, 96, 318, 113, 0x50B110C4
+    PUSHBUTTON "清空编辑框", 310, 10, 220, 76, 17
+    DEFPUSHBUTTON "保存词条", 311, 193, 220, 66, 17
+    PUSHBUTTON "关闭", 2, 266, 220, 62, 17
+END

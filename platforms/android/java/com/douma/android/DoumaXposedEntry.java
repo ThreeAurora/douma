@@ -80,7 +80,28 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     private static volatile String hostDataDir;
     private static volatile DoumaCore core;
     private static volatile boolean enabled = true;
-    private static volatile boolean singleCharMode = false;
+    private static final java.util.concurrent.ExecutorService loader =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "Douma profiles"));
+    private static final java.util.concurrent.atomic.AtomicReference<Replacement> pending =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    private static final class Replacement {
+        final DoumaCore engine;
+        final boolean enabled;
+        Replacement(DoumaCore engine, boolean enabled) {
+            this.engine = engine;
+            this.enabled = enabled;
+        }
+    }
+
+    private static void publishProfile() {
+        Replacement next = pending.getAndSet(null);
+        if (next == null) return;
+        DoumaCore old = core;
+        core = next.engine;
+        enabled = next.enabled;
+        if (old != null) old.close();
+    }
     private static volatile String loadedStamp = "";
     private static volatile long lastReloadCheckAt = 0L;
 
@@ -268,6 +289,9 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     }
 
     private static void onCandidateSnapshot(Object[] args) {
+        // Never swap dictionaries between a displayed candidate and its commit.
+        if (barCode.isEmpty()) publishProfile();
+        maybeCheckHotReload();
         snapshotAt = System.currentTimeMillis();
         barCode = "";
         barWords = null;
@@ -287,7 +311,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         String[] nativeWords = args[ARG_WORDS] instanceof String[] ? (String[]) args[ARG_WORDS] : null;
         if (code.isEmpty() || nativeWords == null || nativeWords.length == 0) {
             clearAllState(true);
-            maybeCheckHotReload();
+            publishProfile();
             return;
         }
 
@@ -338,11 +362,12 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             return;
         }
         if (!engine.applyNative(req, nativeWords, null)) {
+            clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
 
-        DoumaCore.CandidatePage page = engine.getPage();
+        DoumaCore.CandidatePage page = engine.getBar();
         if (page == null || page.items == null || page.items.length == 0) {
             clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
@@ -1152,6 +1177,11 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     // Shared profile loading and Android-only preferences
     // =====================================================================
 
+    static File[] profileDirs() {
+        DoumaCore.loadNativeLibrary(modulePath, hostDataDir);
+        return candidateConfigDirs();
+    }
+
     private static File[] candidateConfigDirs() {
         File privateDir = (hostDataDir != null && !hostDataDir.isEmpty())
                 ? new File(hostDataDir, "files/douma")
@@ -1185,14 +1215,37 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 }
             }
         }
+        if (dirs[1] != null) {
+            String name = DoumaCore.activeProfile(dirs[1].getPath());
+            sb.append("active=").append(name);
+            if (name != null && !name.isEmpty()) {
+                File selected = new File(dirs[1], "profiles/p-" + name);
+                for (String file : names) {
+                    File f = new File(selected, file);
+                    sb.append(':').append(f.lastModified()).append(':').append(f.length());
+                }
+            }
+        }
         return sb.toString();
+    }
+
+    static byte[][] profileData(DoumaProfileFiles files) throws Exception {
+        byte[] table = readOptional(files.tableDir, "code_table.txt");
+        byte[] aux = readOptional(files.rulesDir, "aux1.tsv");
+        byte[] rules = readOptional(files.rulesDir, "scheme.ini");
+        byte[] custom = readOptional(files.customDir, "custom_entries.txt");
+        if (files.tableDir == null) {
+            table = readBuiltinAsset("assets/douma/code_table.txt");
+            if (aux == null) aux = readBuiltinAsset("assets/douma/aux1.tsv");
+        }
+        return new byte[][]{table, aux, rules, custom};
     }
 
     private static void maybeCheckHotReload() {
         long now = System.currentTimeMillis();
-        if (now - lastReloadCheckAt < RELOAD_CHECK_INTERVAL_MS) return;
+        if (now >= lastReloadCheckAt && now - lastReloadCheckAt < RELOAD_CHECK_INTERVAL_MS) return;
         lastReloadCheckAt = now;
-        tryLoadOrReloadTable(false);
+        loader.execute(() -> tryLoadOrReloadTable(false));
     }
 
     private static synchronized void tryLoadOrReloadTable(boolean initial) {
@@ -1213,32 +1266,21 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             } catch (NumberFormatException ignored) {
             }
 
-            DoumaProfileFiles files = new DoumaProfileFiles(dirs[0], dirs[1]);
-            byte[] table = readOptional(files.tableDir, "code_table.txt");
-            byte[] aux = readOptional(files.rulesDir, "aux1.tsv");
-            byte[] rules = readOptional(files.rulesDir, "scheme.ini");
-            byte[] custom = readOptional(files.customDir, "custom_entries.txt");
-            if (files.tableDir == null) {
-                table = readBuiltinAsset("assets/douma/code_table.txt");
-                if (aux == null) aux = readBuiltinAsset("assets/douma/aux1.tsv");
-            }
-
+            String name = dirs[1] == null ? "" : DoumaCore.activeProfile(dirs[1].getPath());
+            DoumaProfileFiles files = new DoumaProfileFiles(dirs[0], dirs[1], name);
+            byte[][] data = profileData(files);
             long[] report = new long[3];
-            DoumaCore existing = core;
-            if (existing != null) {
-                if (!existing.reload(table, aux, rules, custom, report)) {
-                    Log.w(TAG, "Invalid profile, keeping previous table");
-                    loadedStamp = stamp;
-                    return;
-                }
-                existing.setSingleCharMode(newSingleChar);
-            } else {
-                String cachePath = hostDataDir == null || hostDataDir.isEmpty() ? null
-                        : new File(hostDataDir, "cache/douma/dictionary.bin").getAbsolutePath();
-                core = new DoumaCore(table, aux, rules, custom, pageSize, newSingleChar, report, cachePath);
+            String cachePath = hostDataDir == null || hostDataDir.isEmpty() ? null
+                    : new File(hostDataDir, "cache/douma/dictionary.bin").getAbsolutePath();
+            DoumaCore next = new DoumaCore(data[0], data[1], data[2], data[3], pageSize,
+                    newSingleChar, report, cachePath);
+            if (!stamp.equals(computeConfigStamp(dirs))) {
+                next.close();
+                return;
             }
-            enabled = newEnabled;
-            singleCharMode = newSingleChar;
+            Replacement unused = pending.getAndSet(new Replacement(next, newEnabled));
+            if (unused != null) unused.engine.close();
+            if (initial) publishProfile();
             loadedStamp = stamp;
             Log.i(TAG, "Loaded profile " + (files.tableDir == null ? "builtin" : files.tableDir)
                     + " custom=" + files.customDir
@@ -1275,7 +1317,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         }
     }
 
-    private static byte[] readBuiltinAsset(String entryName) {
+    static byte[] readBuiltinAsset(String entryName) {
         if (modulePath != null && !modulePath.isEmpty()) {
             byte[] fromZip = readAssetFromApk(modulePath, entryName);
             if (fromZip != null) return fromZip;

@@ -16,6 +16,7 @@
 namespace douma::core {
 
 struct PackedTable;
+struct PersonalTable;
 
 struct TableEntry {
     std::string code;
@@ -23,6 +24,8 @@ struct TableEntry {
     int weight = 0;
     std::size_t order = 0;
 };
+
+std::optional<std::string> DecodeDictionary(std::istream& input);
 
 enum class ImportFormat { Auto, Table, Phrase, Rime };
 
@@ -42,7 +45,8 @@ public:
     // UTF-8 or BOM-marked UTF-16 input. Failed or empty imports leave the current table intact.
     ImportReport Import(std::istream& input, ImportFormat format = ImportFormat::Auto);
     ImportReport ImportCached(std::istream& input, const std::filesystem::path& cache);
-    // Replace all exact matches for each supplied code. Invalid rows reject the entire edit.
+    // Legacy rows replace a group. code=N,word inserts or moves a word;
+    // -code word hides one. Invalid rows reject the entire edit.
     bool ApplyOverrides(std::istream& input);
     bool ReloadIfChanged(const std::filesystem::path& path);
     bool NeedsReload(const std::filesystem::path& path) const;
@@ -72,6 +76,7 @@ private:
     void Install(std::vector<TableEntry> entries);
     void Publish(std::shared_ptr<const PackedTable> data);
     std::shared_ptr<const PackedTable> data_;
+    std::shared_ptr<const PersonalTable> personal_;
     bool loaded_ = false;
     std::filesystem::file_time_type last_write_time_{};
     std::uintmax_t last_file_size_ = 0;

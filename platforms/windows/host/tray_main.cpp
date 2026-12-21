@@ -7,6 +7,9 @@
 #include <shellapi.h>
 
 #include "host_runtime.h"
+#include "core/profile_library.h"
+
+void ShowProfileDialog(const std::filesystem::path&, douma::windows::host::HostRuntime&);
 
 #include <cstring>
 #include <filesystem>
@@ -194,7 +197,7 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
                 kCmdToggleAutoStart, L"开机自启动");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kCmdEditCustom, L"编辑自定义词条");
+    AppendMenuW(menu, MF_STRING, kCmdEditCustom, L"方案与个人词库…");
     AppendMenuW(menu, MF_STRING, kCmdReloadTable, L"重新加载码表");
     AppendMenuW(menu, MF_STRING, kCmdOpenDataDir, L"打开码表目录");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -252,22 +255,15 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                         MessageBoxW(nullptr, L"加载失败，已保留原方案。请检查码表、方案和自定义词条。",
                                     L"豆码 Douma", MB_OK | MB_ICONWARNING);
                     break;
-                case kCmdEditCustom: {
-                    const auto file = g_data_dir / L"custom_entries.txt";
-                    std::ofstream create(file, std::ios::app);
-                    if (!create) {
-                        MessageBoxW(nullptr, L"无法打开自定义词条文件。", L"豆码", MB_OK | MB_ICONERROR);
-                        break;
-                    }
-                    create.close();
-                    const auto arg = L"\"" + file.wstring() + L"\"";
-                    ShellExecuteW(nullptr, L"open", L"notepad.exe", arg.c_str(), nullptr, SW_SHOW);
+                case kCmdEditCustom:
+                    ShowProfileDialog(g_data_dir, g_runtime);
+                    break;
+                case kCmdOpenDataDir: {
+                    douma::core::ProfileLibrary library(g_data_dir);
+                    auto dir = library.Directory(library.Active().value_or(""));
+                    ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                     break;
                 }
-                case kCmdOpenDataDir:
-                    ShellExecuteW(nullptr, L"open", g_data_dir.c_str(), nullptr, nullptr,
-                                  SW_SHOWNORMAL);
-                    break;
                 case kCmdExit:
                     DestroyWindow(hwnd);
                     break;
@@ -341,6 +337,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int) {
     cfg.full_pinyin_bridge = ReadRegDword(L"FullPinyinBridge", 0u) != 0;
 
     std::size_t entries = 0;
+    douma::core::ProfileLibrary library(g_data_dir);
+    if (library.Active() != "" && !douma::core::LoadActiveProfile(table_path, aux_path, scheme_path)) {
+        if (MessageBoxW(nullptr, L"当前方案不可用，是否切回默认目录？原方案文件将保留。",
+                        L"豆码", MB_YESNO | MB_ICONWARNING) == IDYES &&
+            douma::core::LoadProfile(table_path, aux_path, scheme_path)) {
+            library.Select("");
+        }
+    }
     if (!g_runtime.Initialize(cfg, entries)) {
         MessageBoxW(nullptr, L"初始化豆码失败：无法加载码表或创建共享内存。", L"豆码 Douma",
                     MB_OK | MB_ICONERROR);

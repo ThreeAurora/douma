@@ -45,6 +45,10 @@ inline bool operator==(const Choice& a, const Choice& b) {
 }
 inline bool operator!=(const Choice& a, const Choice& b) { return !(a == b); }
 
+// Shared by full composition and hosts with a bounded insertion window.
+std::vector<Choice> MergeCandidates(const Snapshot& current, InsertionPlan plan,
+                                    std::size_t page_size);
+
 // Own the dictionaries by value. Publish a fresh engine when reloading.
 class Engine {
 public:

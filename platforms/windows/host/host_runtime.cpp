@@ -4,7 +4,7 @@
 #include <tlhelp32.h>
 
 #include "core/alias_rule.h"
-#include "core/profile.h"
+#include "core/profile_library.h"
 #include "core/shuangpin.h"
 #include "doubao_profile.h"
 
@@ -103,7 +103,7 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     loaded_entries_out = 0;
     config_ = config;
 
-    auto profile = LoadProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadActiveProfile(config_.table_path, config_.aux_path, config_.scheme_path);
     if (!profile) return false;
     loaded_entries_out = profile->table.size();
     scheme_ = std::move(profile->scheme);
@@ -297,7 +297,7 @@ bool HostRuntime::FullPinyinBridge() const {
 }
 
 bool HostRuntime::TriggerReload() {
-    auto profile = LoadProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadActiveProfile(config_.table_path, config_.aux_path, config_.scheme_path);
     if (!profile) return false;
     if (scheme_.full_pinyin_bridge != profile->scheme.full_pinyin_bridge)
         config_.full_pinyin_bridge = profile->scheme.full_pinyin_bridge;
@@ -564,7 +564,9 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                     self->EnqueueSingleVk(VK_OEM_PLUS);
                     return 1;
                 } else if (vk == VK_OEM_PLUS || vk == VK_OEM_MINUS ||
-                           vk == VK_PRIOR || vk == VK_NEXT) {
+                           vk == VK_PRIOR || vk == VK_NEXT ||
+                           vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP ||
+                           vk == VK_DOWN || vk == VK_HOME || vk == VK_END) {
                     if (!self->IsDoubaoActivelyComposing()) self->ResetRaw();
                 } else {
                     self->ResetRaw();

@@ -112,8 +112,8 @@ bool AndroidAdapter::NativeUnavailable(std::uint64_t request_id) {
     return true;
 }
 
-core::CandidatePage AndroidAdapter::Page() const {
-    return session_->Page();
+core::CandidatePage AndroidAdapter::Page(std::size_t window) const {
+    return session_->Page(window);
 }
 
 bool AndroidAdapter::GoToPage(std::uint64_t revision, std::size_t page) {
