@@ -144,6 +144,14 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
                                  raw_keys.size() % 2 != 0 && !auxiliary;
     if (decoded.full_ok && !legacy_shortcut)
         return {ExpansionMode::FullSyllables, decoded.full, StripSeparators(decoded.full)};
+    // Once a complete pair fails, adding another key cannot repair that
+    // pair. Recompute from raw keys on every edit so backspace can repair it.
+    // Preserve short codes, auxiliary filters and the legacy prefix-off mode.
+    if (!initials_prefix.empty() && raw_keys.size() >= 6 && !auxiliary) {
+        const auto initials = DecodeInitials(raw_keys, single_letter_initials);
+        if (initials.empty()) return {};
+        return {ExpansionMode::InitialsSentence, initials, StripSeparators(initials)};
+    }
     if (decoded.initials_ok)
         return {ExpansionMode::InitialsSentence, decoded.initials, StripSeparators(decoded.initials)};
     return {};

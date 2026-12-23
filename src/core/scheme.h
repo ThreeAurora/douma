@@ -64,7 +64,7 @@ struct Scheme {
     bool full_pinyin_bridge = false;
     // In full-pinyin mode only. Empty keeps the original automatic detection.
     std::string initials_prefix = "o";
-    // Only for explicit sentences. Use c/s/z for ch/sh/zh, one letter per key.
+    // For explicit and automatically detected sentences. Use c/s/z for ch/sh/zh, one letter per key.
     bool single_letter_initials = false;
 };
 

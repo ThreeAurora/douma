@@ -155,6 +155,29 @@ static void TestPinyinInput() {
     bridge.Begin("uiuic");
     CHECK(bridge.host() == "shishic" && bridge.Page().items.at(0).text == "试试");
 
+    bridge.Begin("wjtilygbz");
+    CHECK(bridge.host() == "wjtchlygbz");
+    scheme.single_letter_initials = true;
+    InputSession automatic(Fixture(scheme));
+    automatic.Begin("wjtilyg");
+    CHECK(automatic.host() == "wantilung");
+    const auto old = automatic.Append('b');
+    CHECK(automatic.host() == "wjtclygb");
+    automatic.Append('z');
+    CHECK(automatic.raw() == "wjtilygbz" && automatic.host() == "wjtclygbz");
+    CHECK(!automatic.ApplyNative(old, {"迟到"}));
+    automatic.Backspace();
+    CHECK(automatic.host() == "wjtclygb");
+    automatic.Backspace();
+    CHECK(automatic.host() == "wantilung");
+    automatic.Begin("wj");
+    CHECK(automatic.host() == "wan");
+    automatic.Begin("owj");
+    CHECK(automatic.host() == "wj");
+    automatic.Begin("uiuic");
+    CHECK(automatic.host() == "shishic" && automatic.Page().items.at(0).text == "试试");
+    scheme.single_letter_initials = false;
+
     std::istringstream alternate("initials_prefix=op\n");
     CHECK(LoadSchemeOverrides(alternate, scheme));
     InputSession twoKeys(Fixture(scheme));
