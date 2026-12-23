@@ -55,6 +55,47 @@ std::string StripSeparators(std::string_view text) {
     return out;
 }
 
+// A pair like wj can mean either wan or w+j. Before the first broken
+// pair, only join a vowel that cannot be a consonant initial. After the
+// break, use two consecutive syllables as evidence that typing resumed
+// in double pinyin. Never apply a pair alias to two separate initials.
+PinyinExpansion DecodeMixed(std::string_view keys, const AliasEngine& aliases,
+                            bool single_letter) {
+    const bool map_pairs = keys.size() >= aliases.min_len() && keys.size() <= aliases.max_len();
+    const auto pair_at = [&](std::size_t pos) -> std::string {
+        if (pos + 1 >= keys.size()) return {};
+        const char first = keys[pos], second = keys[pos + 1];
+        const char pair[] = {first, map_pairs ? aliases.MapPairSecond(first, second) : second};
+        return SyllableForPair(std::string_view(pair, 2));
+    };
+    std::size_t broken = 0;
+    while (broken + 1 < keys.size() && !pair_at(broken).empty()) broken += 2;
+
+    std::string spelling;
+    bool joined = false;
+    bool in_run = false;
+    for (std::size_t pos = 0; pos < keys.size();) {
+        const auto syllable = pair_at(pos);
+        if (!syllable.empty()) {
+            const bool vowel = std::string_view("aeo").find(keys[pos + 1]) != std::string_view::npos;
+            in_run = pos > broken && (in_run || !pair_at(pos + 2).empty());
+            if (vowel || in_run) {
+                AppendSyllable(spelling, syllable);
+                joined = true;
+                pos += 2;
+                continue;
+            }
+        }
+        in_run = false;
+        auto initial = InitialForLetter(keys[pos++]);
+        if (initial.empty()) return {};
+        if (single_letter) initial.resize(1);
+        AppendSyllable(spelling, initial);
+    }
+    if (!joined) return {};
+    return {ExpansionMode::MixedSentence, spelling, StripSeparators(spelling)};
+}
+
 }  // namespace
 
 std::string SyllableForPair(std::string_view pair) {
@@ -125,7 +166,8 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
                                     bool aux_enabled,
                                     std::size_t aux_base_len,
                                     std::string_view initials_prefix,
-                                    bool single_letter_initials) {
+                                    bool single_letter_initials,
+                                    bool mixed_pinyin) {
     if (raw_keys.empty()) return {};
 
     // Handle the prefix before pair aliases. In a sentence, xo is x followed by o.
@@ -148,6 +190,10 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
     // pair. Recompute from raw keys on every edit so backspace can repair it.
     // Preserve short codes, auxiliary filters and the legacy prefix-off mode.
     if (!initials_prefix.empty() && raw_keys.size() >= 6 && !auxiliary) {
+        if (mixed_pinyin) {
+            auto mixed = DecodeMixed(raw_keys, aliases, single_letter_initials);
+            if (mixed.mode == ExpansionMode::MixedSentence) return mixed;
+        }
         const auto initials = DecodeInitials(raw_keys, single_letter_initials);
         if (initials.empty()) return {};
         return {ExpansionMode::InitialsSentence, initials, StripSeparators(initials)};

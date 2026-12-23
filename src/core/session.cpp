@@ -63,7 +63,8 @@ std::uint64_t InputSession::Edit(std::string code) {
     const AliasEngine aliases(scheme);
     if (scheme.full_pinyin_bridge) {
         host_ = ExpandForFullPinyin(raw(), aliases, scheme.aux_enabled, base,
-                                    scheme.initials_prefix, scheme.single_letter_initials).letters;
+                                    scheme.initials_prefix, scheme.single_letter_initials,
+                                    scheme.mixed_pinyin).letters;
         if (host_.empty()) host_ = raw();
     } else {
         host_ = scheme.alias_remap_input_keys ? aliases.MapFullCode(raw()) : raw();

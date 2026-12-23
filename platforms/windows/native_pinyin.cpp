@@ -35,6 +35,7 @@ std::string pending;
 ULONGLONG deadline = 0;
 UINT confirm_key = 0;
 bool first_letters = true;
+bool mixed_pinyin = false;
 NOTIFYICONDATAW tray{};
 HFONT code_font = nullptr;
 const douma::core::AliasEngine aliases(douma::core::DefaultJdeScheme());
@@ -152,7 +153,7 @@ void Deliver(HWND bar) {
 void Finish(HWND bar, bool submit) {
     const HWND target = destination.window;
     if (submit && !raw.empty()) {
-        pending = douma::core::ExpandForFullPinyin(raw, aliases, true, 4, "o", first_letters).letters;
+        pending = douma::core::ExpandForFullPinyin(raw, aliases, true, 4, "o", first_letters, mixed_pinyin).letters;
         if (pending.empty()) return;
     }
     // Cross-thread activation is asynchronous. Recheck the exact field after
@@ -173,6 +174,7 @@ void TrayMenu(HWND bar) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_GRAYED, 0, L"在豆包中文全拼下按 Ctrl + 分号");
     AppendMenuW(menu, MF_STRING | (first_letters ? MF_CHECKED : 0), 1, L"简句只取首字母（i / u / v → c / s / z）");
+    AppendMenuW(menu, MF_STRING | (mixed_pinyin ? MF_CHECKED : 0), 3, L"双拼简拼混输（实验）");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 2, L"退出豆码");
     POINT p{};
@@ -182,6 +184,7 @@ void TrayMenu(HWND bar) {
     DestroyMenu(menu);
     PostMessageW(bar, WM_NULL, 0, 0);
     if (cmd == 1) first_letters = !first_letters;
+    if (cmd == 3) mixed_pinyin = !mixed_pinyin;
     if (cmd == 2) DestroyWindow(bar);
 }
 

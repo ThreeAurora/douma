@@ -60,6 +60,20 @@ int main() {
     CHECK(initials.Composition("uiui") && initials.host_code() == "shishi");
     CHECK(initials.Composition("bczi") && initials.host_code() == "baozi");
 
+    CHECK(!pinyin.mixed_pinyin);
+    std::istringstream enableMixed("mixed_pinyin=true\n");
+    CHECK(LoadSchemeOverrides(enableMixed, pinyin) && pinyin.mixed_pinyin);
+    douma::windows::InputAdapter mixed(std::make_shared<Engine>(CodeTable{}, AuxTable{}, pinyin));
+    mixed.Focus({1, 2, 6});
+    const auto partial = mixed.Composition("wojtilygbcz");
+    CHECK(mixed.host_code() == "wojtclygbcz");
+    const auto complete = mixed.Composition("wojtilygbczi");
+    CHECK(mixed.raw_code() == "wojtilygbczi" && mixed.host_code() == "wojtclygbaozi");
+    CHECK(!mixed.Candidates(partial, {"旧"}));
+    CHECK(mixed.Candidates(complete, {"我今天吃了一个包子"}));
+    CHECK(mixed.Page().items.at(0).native_index == 0);
+    CHECK(mixed.Composition("wojtilygbcz") && mixed.host_code() == "wojtclygbcz");
+
     CHECK(!host.Composition("a"));
     host.Focus({1, 2, 3});
     auto old = host.Composition("uiui");

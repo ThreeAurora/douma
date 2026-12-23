@@ -518,7 +518,7 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                             const auto exp = ExpandForFullPinyin(
                                 self->raw_, aliases, self->scheme_.aux_enabled,
                                 self->scheme_.aux_base_len, self->scheme_.initials_prefix,
-                                self->scheme_.single_letter_initials);
+                                self->scheme_.single_letter_initials, self->scheme_.mixed_pinyin);
                             const std::string target =
                                 exp.letters.empty() ? self->raw_ : exp.letters;
                             // Fast path: if first key expands to itself (23/26 letters),
@@ -546,7 +546,7 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                             const auto exp = ExpandForFullPinyin(
                                 self->raw_, aliases, self->scheme_.aux_enabled,
                                 self->scheme_.aux_base_len, self->scheme_.initials_prefix,
-                                self->scheme_.single_letter_initials);
+                                self->scheme_.single_letter_initials, self->scheme_.mixed_pinyin);
                             const std::string target =
                                 exp.letters.empty() ? self->raw_ : exp.letters;
                             self->EnqueueDiff(target);

@@ -518,6 +518,27 @@ void TestShuangpinAbbreviatedSentenceBridge() {
     const Scheme jde = DefaultJdeScheme();
     AliasEngine alias(jde);
 
+    const auto mixed = [&](std::string_view code) {
+        return ExpandForFullPinyin(code, alias, true, 4, "o", true, true);
+    };
+    const auto example = mixed("wojtilygbczi");
+    EXPECT(example.mode == ExpansionMode::MixedSentence);
+    EXPECT(example.syllables == "wo'j't'c'l'y'g'bao'zi");
+    EXPECT(example.letters == "wojtclygbaozi");
+    EXPECT(ExpandForFullPinyin("wojtilygbczi", alias, true, 4, "o", false, true).letters
+           == "wojtchlygbaozi");
+    EXPECT(ExpandForFullPinyin("wojtilygbczi", alias).mode == ExpansionMode::InitialsSentence);
+    EXPECT(mixed("wjtilygbz").letters == "wjtclygbz");
+    EXPECT(mixed("wjtilygbczi").syllables == "w'j't'c'l'y'g'bao'zi");
+    EXPECT(mixed("bzbczi").syllables == "b'z'bao'zi");
+    EXPECT(mixed("bzbcziui").syllables == "b'z'bao'zi'shi");
+    EXPECT(mixed("owojtilygbczi").letters == "wojtclygbczc");
+    EXPECT(mixed("ksgeyihz").letters == "konggeyihou");
+    EXPECT(mixed("uiuic").letters == "shishic");
+    EXPECT(mixed("bz!bcz").mode == ExpansionMode::None);
+    EXPECT(ExpandForFullPinyin("bzbczi", alias, true, 4, "", true, true).mode
+           == ExpansionMode::InitialsSentence);
+
     // A leading o forces one initial per key, even for valid pairs/aliases.
     const auto initials = ExpandForFullPinyin("ovui", alias);
     EXPECT(initials.mode == ExpansionMode::InitialsSentence);

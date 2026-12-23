@@ -66,6 +66,8 @@ struct Scheme {
     std::string initials_prefix = "o";
     // For explicit and automatically detected sentences. Use c/s/z for ch/sh/zh, one letter per key.
     bool single_letter_initials = false;
+    // Try mixed syllables and initials only when ordinary double pinyin fails.
+    bool mixed_pinyin = false;
 };
 
 // Built-in default scheme matching JDE (简单鹤) v6.1 behavior.

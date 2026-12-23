@@ -203,6 +203,8 @@ bool LoadSchemeOverrides(std::istream& input, Scheme& scheme) {
             scheme.tab_page_down = ParseBool(val, scheme.tab_page_down);
         } else if (key == "full_pinyin_bridge") {
             scheme.full_pinyin_bridge = ParseBool(val, scheme.full_pinyin_bridge);
+        } else if (key == "mixed_pinyin") {
+            scheme.mixed_pinyin = ParseBool(val, scheme.mixed_pinyin);
         } else if (key == "single_letter_initials") {
             scheme.single_letter_initials = ParseBool(val, scheme.single_letter_initials);
         } else if (key == "initials_prefix") {

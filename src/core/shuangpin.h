@@ -20,6 +20,7 @@ struct ShuangpinDecoded {
 enum class ExpansionMode {
     None,
     FullSyllables,     // Valid double-pinyin pairs -> full pinyin (e.g. uiui -> shishi, shui -> sangshi)
+    MixedSentence,
     InitialsSentence,  // Abbreviated sentence initials (e.g. wjyglz -> wjyglz, vyuma -> zhyshma)
 };
 
@@ -57,6 +58,7 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
                                     bool aux_enabled = true,
                                     std::size_t aux_base_len = 4,
                                     std::string_view initials_prefix = "o",
-                                    bool single_letter_initials = false);
+                                    bool single_letter_initials = false,
+                                    bool mixed_pinyin = false);
 
 }  // namespace douma::core
