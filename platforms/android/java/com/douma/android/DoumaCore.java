@@ -140,6 +140,24 @@ public final class DoumaCore implements AutoCloseable {
         }
     }
 
+    /** One input edit and the corresponding native candidate request. */
+    static final class CompositionSnapshot {
+        private static final CompositionSnapshot EMPTY = new CompositionSnapshot(0, "", "");
+
+        /** Pass this ID back with the query results. Zero means there is no active input. */
+        public final long requestId;
+        /** Keys for display and dictionary lookup, normalized to lowercase without separators. */
+        public final String rawCode;
+        /** Spelling for the native query, including any configured pinyin expansion. */
+        public final String hostCode;
+
+        private CompositionSnapshot(long requestId, String rawCode, String hostCode) {
+            this.requestId = requestId;
+            this.rawCode = rawCode;
+            this.hostCode = hostCode;
+        }
+    }
+
     public static final class CandidatePage {
         public final long revision;
         public final int pageNumber;
@@ -155,6 +173,8 @@ public final class DoumaCore implements AutoCloseable {
     }
 
     private long handle;
+    // Opt in on a test instance only. The flag is independent of imported scheme settings.
+    private boolean experimentalSnapshotsEnabled = false;
     private final int pageSize;
     private final String cachePath;
 
@@ -199,6 +219,22 @@ public final class DoumaCore implements AutoCloseable {
 
     public synchronized long updateComposition(String rawOrComp) {
         return handle != 0 ? nativeUpdateComposition(handle, rawOrComp) : 0;
+    }
+
+    synchronized void setExperimentalSnapshotsEnabled(boolean enabled) {
+        experimentalSnapshotsEnabled = enabled;
+    }
+
+    /**
+     * Experimental: capture one edit and both spellings under the same session lock.
+     * Disabled calls leave the active composition and its pending request untouched.
+     * Disabled, invalid and closed sessions return ID zero and two empty strings.
+     */
+    synchronized CompositionSnapshot updateCompositionSnapshot(String rawOrComp) {
+        if (!experimentalSnapshotsEnabled) return CompositionSnapshot.EMPTY;
+        long requestId = updateComposition(rawOrComp);
+        if (requestId == 0) return CompositionSnapshot.EMPTY;
+        return new CompositionSnapshot(requestId, nativeRawCode(handle), nativeHostCode(handle));
     }
 
     public synchronized void reset() {
@@ -267,6 +303,8 @@ public final class DoumaCore implements AutoCloseable {
             byte[] rules, byte[] custom, long[] outReport, String cachePath);
     private static native void nativeSetSingleChar(long handle, boolean singleChar);
     private static native long nativeUpdateComposition(long handle, String rawOrComp);
+    private static native String nativeRawCode(long handle);
+    private static native String nativeHostCode(long handle);
     private static native void nativeReset(long handle);
     private static native boolean nativeApplyNative(long handle, long requestId,
             String[] words, boolean[] fromModule);

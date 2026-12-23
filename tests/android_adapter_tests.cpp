@@ -31,6 +31,17 @@ int main() {
 
     AndroidAdapter adapter(engine, 9, false);
 
+    auto bridge = AndroidAdapter::BuildEngineFromText(table_text, aux_text, "full_pinyin_bridge=true");
+    CHECK(bridge);
+    AndroidAdapter pinyin(bridge);
+    const auto sentence = pinyin.UpdateComposition("O'V U I");
+    CHECK(sentence && pinyin.raw_code() == "ovui" && pinyin.host_code() == "zhshch");
+    pinyin.UpdateComposition("o'v'u");
+    CHECK(pinyin.raw_code() == "ovu" && pinyin.host_code() == "zhsh");
+    CHECK(!pinyin.ApplyNativeSnapshot(sentence, {{"旧候选"}}));
+    pinyin.Reset();
+    CHECK(pinyin.raw_code().empty() && pinyin.host_code().empty());
+
     // 2. aniw: native #1 promoted over ①, module-injected duplicates filtered out,
     //    original unfiltered native index preserved.
     const auto r1 = adapter.UpdateComposition("ani'w");

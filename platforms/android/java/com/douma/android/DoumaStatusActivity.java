@@ -43,10 +43,16 @@ public final class DoumaStatusActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("豆码 Douma · Android 模块");
+        title.setText("豆码 Douma");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
+
+        TextView intro = new TextView(this);
+        intro.setText("给常用字词设个短码，直接在豆包的候选栏里选。手机和电脑可以共用一份码表。");
+        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        intro.setPadding(0, dp(8), 0, 0);
+        root.addView(intro);
 
         statusView = new TextView(this);
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -55,7 +61,7 @@ public final class DoumaStatusActivity extends Activity {
         root.addView(statusView);
 
         refreshBtn = new Button(this);
-        refreshBtn.setText("重新检测引擎与豆包版本");
+        refreshBtn.setText("重新检测");
         refreshBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -95,12 +101,15 @@ public final class DoumaStatusActivity extends Activity {
         sb.append("【模块版本】\n");
         sb.append(readSelfVersion()).append("\n\n");
 
-        sb.append("【共享 C++ 核心与内置码表自检】\n");
+        sb.append("【内置码表】\n");
         sb.append(runEngineSelfCheck()).append("\n\n");
 
-        sb.append("【豆包输入法宿主检测】\n");
+        sb.append("【豆包输入法】\n");
         sb.append(checkDoubaoHost()).append("\n\n");
 
+        sb.append("【试一试】\n");
+        sb.append("启用豆码后，在输入框里键入 aniw，看看候选中有没有“案”。\n");
+        sb.append("在“方案与个人词库”里添加一行 msd 马上到，保存后试试输入 msd。\n\n");
         sb.append("【使用说明】\n");
         sb.append("1. 本 APK 是独立 Xposed/LSPosed/NPatch 模块，不能单独作为系统输入法启用。\n");
         sb.append("2. Root 用户：在 LSPosed 中启用「豆码 Douma」并勾选「豆包输入法」，重启输入法即可。\n");
