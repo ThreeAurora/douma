@@ -190,6 +190,18 @@ JNIEXPORT jlong JNICALL Java_com_douma_android_DoumaCore_nativeUpdateComposition
     return static_cast<jlong>(adapter->UpdateComposition(FromJString(env, raw_or_comp)));
 }
 
+JNIEXPORT jstring JNICALL Java_com_douma_android_DoumaCore_nativeRawCode(
+    JNIEnv* env, jclass, jlong handle) {
+    const auto* adapter = FromHandle(handle);
+    return adapter ? ToJString(env, adapter->raw_code()) : nullptr;
+}
+
+JNIEXPORT jstring JNICALL Java_com_douma_android_DoumaCore_nativeHostCode(
+    JNIEnv* env, jclass, jlong handle) {
+    const auto* adapter = FromHandle(handle);
+    return adapter ? ToJString(env, adapter->host_code()) : nullptr;
+}
+
 JNIEXPORT void JNICALL Java_com_douma_android_DoumaCore_nativeReset(
     JNIEnv*, jclass, jlong handle) {
     if (auto* adapter = FromHandle(handle)) adapter->Reset();

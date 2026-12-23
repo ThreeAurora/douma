@@ -32,7 +32,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="豆码跨平台自定义码表引擎（豆包输入法简单鹤/自定义码表模块）" />
+            android:value="在豆包输入法的候选栏里直接选择常用字词。内置简单鹤音形，支持自定义短码和导入个人码表。" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
