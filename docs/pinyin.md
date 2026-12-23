@@ -111,3 +111,21 @@ cmake --build build/host --config Release --target DoumaPreview
 ```
 
 把 `code_table.txt` 放入 `DoumaPreview.exe` 旁的 `data/` 目录即可自动载入。可选文件有 `custom_entries.txt`、`aux1.tsv` 和 `scheme.ini`。没有基础码表时，程序提供少量示例，可试 `aniw`、`ofyu` 和 `msd`。
+
+## 对照豆包的候选查询接口
+
+用上面的构建命令生成 `TsfProbe.exe`。在 Windows 终端中切到豆包中文全拼，关闭大写锁定。探针针对当前输入法运行，打开临时窗口后有三秒钟可以切换输入法。测试期间保持该窗口在前台。
+
+```powershell
+.\TsfProbe.exe --apis
+.\TsfProbe.exe --compare
+.\TsfProbe.exe --compare nihao wjtclygbz wojtclygbaozi
+```
+
+- `--apis` 调用标准接口，不模拟打字。Search 传入拼音和空应用标识，Alternates 使用新建的私有 TSF 文档中的文本范围，IMM 使用探针编辑框的输入上下文。
+- `--compare` 先查询上述接口，再在临时编辑框逐串试打相同的字母，读取原生候选并按 Esc 取消。两个模式都不能和 `--commit` 合用。参数为发给豆包的查询码，不经过豆码双拼转换。
+- 默认测试 `nihao`、`baozi`、`wjtclygbz`、`wojtclygbaozi` 和 `wojintianchileyigebaozi`。可用小写字母替换。输入法可能使用在线服务，日志也会包含候选词，建议只用合成示例。需要 UTF-8 文件时在 cmd 中执行 `TsfProbe.exe --compare > result.txt`。
+
+先核对 `profile` 和 `profile_after` 是否都是目标输入法。若出现 HKL 或 unknown，不能据此判定豆包的 TSF 接口是否可用。`status 0` 只表示流程完成。接口行中 `available=1` 表示取得了接口，仍要看每条查询的 `count` 和前十项。将 `query` 下各行的第一项与相同 `code` 下的 `words` 比较。建议重复运行检查稳定性。
+
+`80004002` 表示此次请求未取得该接口，`00000001` 为 S_FALSE。IMM 返回零字节不能区分无结果和不支持。Alternates 的范围准备失败不代表输入法拒绝查询。接口不返回可跨查询比较的概率，`ms` 是粗略的调用时间，含 Alternates 文档准备开销。即使结果一致，也不能据此断言支持前文预测或用户调频。

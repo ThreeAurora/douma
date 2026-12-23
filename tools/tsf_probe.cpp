@@ -2,6 +2,8 @@
 // Types fixed test codes into its own temporary edit control and nowhere else:
 // every key is sent only while this window is in the foreground.
 // Usage: TsfProbe.exe [--show] [--commit] [codes...]  (default: aniw ofyu uiui uiuic)
+// --apis queries the active provider and IMM without typing. --compare also
+// runs the regular typing probe on the same spellings. Neither selects a word.
 // --commit also selects native item 1 through the TSF behavior interface, then
 // retypes the code, cancels it and writes a custom test word, checking the field.
 #define UNICODE
@@ -12,6 +14,9 @@
 #include <msctf.h>
 #include "../platforms/windows/tsf_candidates.h"
 
+#include "tsf_query.h"
+#include <cstddef>
+#include <cwchar>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -242,7 +247,128 @@ std::string ActiveProfile(ITfInputProcessorProfileMgr* profiles) {
         std::snprintf(buffer, sizeof(buffer), "HKL %p", static_cast<void*>(active.hkl));
         return buffer;
     }
-    return "TIP " + Guid(active.clsid) + " " + Guid(active.guidProfile);
+    std::string label = "TIP " + Guid(active.clsid) + " " + Guid(active.guidProfile);
+    probe::ComPtr<ITfInputProcessorProfiles> names;
+    if (SUCCEEDED(profiles->QueryInterface(IID_PPV_ARGS(&names))) && names) {
+        BSTR name = nullptr;
+        if (names->GetLanguageProfileDescription(active.clsid, active.langid, active.guidProfile,
+                                                 &name) == S_OK && name)
+            label += " " + Utf8(name);
+        SysFreeString(name);
+    }
+    return label;
+}
+
+using probe::ComPtr;
+
+template<class T>
+ComPtr<T> Function(ITfFunctionProvider* provider, const GUID& iid, const char* name) {
+    ComPtr<T> fn;
+    if (!provider) return fn;
+    IUnknown* raw = nullptr;
+    const HRESULT hr = provider->GetFunction(GUID_NULL, iid, &raw);
+    std::printf("%s GetFunction hr=%08lx available=%d\n", name,
+                static_cast<unsigned long>(hr), hr == S_OK && raw != nullptr);
+    if (hr == S_OK && raw) fn.Attach(static_cast<T*>(raw));
+    else if (raw) raw->Release();
+    return fn;
+}
+
+void PrintList(const char* api, HRESULT hr, ITfCandidateList* list, ULONGLONG start) {
+    std::printf("  %s hr=%08lx ms=%llu", api, static_cast<unsigned long>(hr),
+                GetTickCount64() - start);
+    if (hr != S_OK || !list) {
+        std::puts(hr == S_FALSE ? " empty" : hr == S_OK ? " null-list" : " failed");
+        return;
+    }
+    ULONG count = 0;
+    hr = list->GetCandidateNum(&count);
+    if (hr != S_OK) {
+        std::printf(" GetCandidateNum hr=%08lx\n", static_cast<unsigned long>(hr));
+        return;
+    }
+    std::printf(" count=%lu", count);
+    for (ULONG i = 0; i < count && i < 10; ++i) {
+        ComPtr<ITfCandidateString> item;
+        BSTR word = nullptr;
+        hr = list->GetCandidate(i, &item);
+        if (hr == S_OK && item) hr = item->GetString(&word);
+        if (hr == S_OK && word) std::printf(" [%lu]%s", i + 1, Utf8(word).c_str());
+        else std::printf(" [%lu]unreadable(%08lx)", i + 1, static_cast<unsigned long>(hr));
+        SysFreeString(word);
+    }
+    std::puts("");
+}
+
+void ImmQuery(const std::wstring& code) {
+    const auto layout = GetKeyboardLayout(0);
+    const auto context = ImmGetContext(editor);
+    if (!context) { std::puts("  IMM no context"); return; }
+    const auto start = GetTickCount64();
+    DWORD size = ImmGetConversionListW(layout, context, code.c_str(), nullptr, 0, GCL_CONVERSION);
+    if (!size || size > 1024 * 1024) {
+        std::printf("  IMM bytes=%lu empty-or-unavailable\n", size);
+        ImmReleaseContext(editor, context);
+        return;
+    }
+    std::vector<DWORD> buffer((size + 3) / 4);
+    auto* list = reinterpret_cast<CANDIDATELIST*>(buffer.data());
+    const DWORD got = ImmGetConversionListW(layout, context, code.c_str(), list, size, GCL_CONVERSION);
+    ImmReleaseContext(editor, context);
+    std::printf("  IMM bytes=%lu ms=%llu", got, GetTickCount64() - start);
+    constexpr auto header = offsetof(CANDIDATELIST, dwOffset);
+    if (got > size || got < header || list->dwSize > got || list->dwSize < header ||
+        list->dwCount > (list->dwSize - header) / sizeof(DWORD)) {
+        std::puts(" invalid or changed size");
+        return;
+    }
+    std::printf(" count=%lu", list->dwCount);
+    for (DWORD i = 0; i < list->dwCount && i < 10; ++i) {
+        const DWORD offset = buffer[header / sizeof(DWORD) + i];
+        if (offset < header + list->dwCount * sizeof(DWORD) ||
+            offset >= list->dwSize || offset % sizeof(wchar_t)) break;
+        const auto* word = reinterpret_cast<const wchar_t*>(reinterpret_cast<const BYTE*>(list) + offset);
+        const auto* end = std::wmemchr(word, 0, (list->dwSize - offset) / sizeof(wchar_t));
+        if (!end) break;
+        std::printf(" [%lu]%s", i + 1, Utf8(word, static_cast<int>(end - word)).c_str());
+    }
+    std::puts("");
+}
+
+void QueryApis(ITfThreadMgr* threads, TfClientId client, ITfInputProcessorProfileMgr* profiles,
+               const std::vector<std::string>& codes) {
+    TF_INPUTPROCESSORPROFILE active{};
+    ComPtr<ITfFunctionProvider> provider;
+    if (profiles && profiles->GetActiveProfile(kCatKeyboard, &active) == S_OK &&
+        active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR) {
+        const auto hr = threads->GetFunctionProvider(active.clsid, &provider);
+        std::printf("GetFunctionProvider hr=%08lx\n", static_cast<unsigned long>(hr));
+    }
+    if (!provider) std::puts("TSF provider unavailable for active profile; testing IMM only");
+    auto search = Function<ITfFnSearchCandidateProvider>(provider.Get(), probe::searchId, "Search");
+    auto alt = Function<ITfFnGetLinguisticAlternates>(provider.Get(), probe::alternateId, "Alternates");
+    std::printf("IMM layout=%p\n", static_cast<void*>(GetKeyboardLayout(0)));
+    for (const auto& code : codes) {
+        const std::wstring text(code.begin(), code.end());
+        std::printf("query %s\n", code.c_str());
+        if (search) {
+            ComPtr<ITfCandidateList> list;
+            BSTR query = SysAllocString(text.c_str()), app = SysAllocString(L"");
+            const auto start = GetTickCount64();
+            const auto hr = query && app ? search->GetSearchCandidates(query, app, &list) : E_OUTOFMEMORY;
+            SysFreeString(query);
+            SysFreeString(app);
+            PrintList("Search", hr, list.Get(), start);
+        }
+        if (alt) {
+            ComPtr<ITfCandidateList> list;
+            const auto start = GetTickCount64();
+            const auto hr = probe::Alternates(threads, client, alt.Get(), text, &list);
+            PrintList("Alternates", hr, list.Get(), start);
+        }
+        ImmQuery(text);
+        std::fflush(stdout);
+    }
 }
 
 LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -257,14 +383,23 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
 int main(int argc, char** argv) {
     std::vector<std::string> codes;
-    bool commit = false;
+    bool commit = false, apis = false, compare = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "--show") show_native = true;
+        if (arg == "--apis") apis = true;
+        else if (arg == "--compare") compare = true;
+        else if (arg == "--show") show_native = true;
         else if (arg == "--commit") commit = true;
         else if (arg.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos && !arg.empty())
             codes.push_back(arg);
+        else { std::fprintf(stderr, "Invalid option or spelling: %s\n", arg.c_str()); return 1; }
     }
+    if ((apis && compare) || ((apis || compare) && commit)) {
+        std::puts("Choose one of --apis, --compare or --commit");
+        return 1;
+    }
+    if ((apis || compare) && codes.empty())
+        codes = {"nihao", "baozi", "wjtclygbz", "wojtclygbaozi", "wojintianchileyigebaozi"};
     if (codes.empty()) codes = {"aniw", "ofyu", "uiui", "uiuic"};
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
 
@@ -275,10 +410,10 @@ int main(int argc, char** argv) {
     auto* sink = new Sink;
     if (FAILED(CoCreateInstance(kClsidThreadMgr, nullptr, CLSCTX_INPROC_SERVER, kIidThreadMgrEx,
                                 reinterpret_cast<void**>(&threads))) ||
-        FAILED(threads->ActivateEx(&client, show_native ? 0 : TF_TMAE_UIELEMENTENABLEDONLY)) ||
-        FAILED(threads->QueryInterface(kIidElementMgr, reinterpret_cast<void**>(&elements))) ||
-        FAILED(threads->QueryInterface(kIidSource, reinterpret_cast<void**>(&source))) ||
-        FAILED(source->AdviseSink(kIidElementSink, sink, &cookie))) {
+        FAILED(threads->ActivateEx(&client, (show_native || apis) ? 0 : TF_TMAE_UIELEMENTENABLEDONLY)) ||
+        (!apis && (FAILED(threads->QueryInterface(kIidElementMgr, reinterpret_cast<void**>(&elements))) ||
+                   FAILED(threads->QueryInterface(kIidSource, reinterpret_cast<void**>(&source))) ||
+                   FAILED(source->AdviseSink(kIidElementSink, sink, &cookie))))) {
         std::puts("tsf: thread manager or UI element sink unavailable");
         return 3;
     }
@@ -307,12 +442,15 @@ int main(int argc, char** argv) {
     BringWindowToTop(window);
     SetFocus(editor);
     if (attached) AttachThreadInput(GetCurrentThreadId(), owner, FALSE);
-    Pump(600);
+    Pump((apis || compare) ? 3000 : 600);
 
-    std::printf("mode %s\nprofile %s\n", show_native ? "show" : "uiless", ActiveProfile(profiles).c_str());
+    std::printf("mode %s\nprofile %s\n", apis ? "apis" : (show_native ? "show" : "uiless"), ActiveProfile(profiles).c_str());
     const bool foreground = GetForegroundWindow() == window && GetFocus() == editor;
     std::printf("foreground %d\n", foreground ? 1 : 0);
     int status = foreground ? 0 : 4;
+    if (apis || compare) std::printf("probe %s\n", apis ? "apis" : "compare");
+    if (!status && (apis || compare)) QueryApis(threads, client, profiles, codes);
+    if (apis) codes.clear();  // Never enter the keyboard simulation loop.
     for (const auto& code : codes) {
         if (status) break;
         seen = {};
@@ -387,9 +525,11 @@ int main(int argc, char** argv) {
     std::printf("profile_after %s\nstatus %d\n", ActiveProfile(profiles).c_str(), status);
     std::fflush(stdout);
 
-    source->UnadviseSink(cookie);
-    source->Release();
-    elements->Release();
+    if (source) {
+        source->UnadviseSink(cookie);
+        source->Release();
+    }
+    if (elements) elements->Release();
     elements = nullptr;
     threads->Deactivate();
     threads->Release();
