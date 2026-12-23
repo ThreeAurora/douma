@@ -62,6 +62,10 @@ struct Scheme {
     // initials sequences (e.g. wjyglz -> wjyglz, vyuma -> zhyshma) for abbreviated
     // sentences so Doubao's native+cloud sentence engine handles them seamlessly.
     bool full_pinyin_bridge = false;
+    // In full-pinyin mode only. Empty keeps the original automatic detection.
+    std::string initials_prefix = "o";
+    // Only for explicit sentences. Use c/s/z for ch/sh/zh, one letter per key.
+    bool single_letter_initials = false;
 };
 
 // Built-in default scheme matching JDE (简单鹤) v6.1 behavior.

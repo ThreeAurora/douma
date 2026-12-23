@@ -1,6 +1,7 @@
 #include "core/pipeline.h"
 
 #include "common/utf8.h"
+#include "core/shuangpin.h"
 
 #include <algorithm>
 #include <limits>
@@ -46,14 +47,19 @@ InsertionPlan CandidatePipeline::Evaluate(const PipelineRequest& request) const 
         return plan;
     }
 
-    const bool aux = scheme_.aux_enabled && request.code.size() - 1 == scheme_.aux_base_len;
+    // In an explicit sentence the fifth key is another initial, not an auxiliary key.
+    const bool initials = scheme_.full_pinyin_bridge &&
+                          HasInitialsPrefix(request.code, scheme_.initials_prefix);
+    const bool aux = IsAuxiliaryQuery(request.code, scheme_);
     const bool single = request.single_char_mode &&
                         request.code.size() == scheme_.single_char_code_len;
     // Borrow from the immutable table until each accepted item is copied into the plan.
     std::string_view base = request.code;
     if (aux) base.remove_suffix(1);
     const auto budget = aux || single ? table_.size() : limit;
-    const auto words = table_.MatchViews(base, budget, aliases_, scheme_.alias_exclude_abbreviated);
+    static const AliasEngine no_aliases;
+    const auto words = table_.MatchViews(base, budget, initials ? no_aliases : aliases_,
+                                         scheme_.alias_exclude_abbreviated);
     std::vector<CandidateItem> matches;
     matches.reserve(aux || single ? std::min<std::size_t>(words.size(), 16) : words.size());
     std::unordered_set<std::string> seen;
@@ -117,10 +123,16 @@ InsertionPlan CandidatePipeline::Evaluate(const PipelineRequest& request) const 
         scheme_.single_char_keep_native_first &&
         request.code.size() == scheme_.single_char_code_len;
 
+    // In sentence mode the IME has the surrounding text. A fixed dictionary
+    // order must not displace its contextual choice. Keep explicit shortcuts,
+    // auxiliary filtering and literal symbol groups usable as before.
+    const bool sentence = scheme_.full_pinyin_bridge && !aux &&
+                          !IsPlaceholderExempt(request.code) &&
+                          (initials || request.code.size() >= 4);
     if (placeholder_first && !request.native_known) {
         plan.placeholder_deferred = true;
     } else if (request.native_count != 0 && !request.native_first_text.empty() &&
-               (placeholder_first || single_char_yield)) {
+               (placeholder_first || single_char_yield || sentence)) {
         plan.insert_index = 1;
         if (placeholder_first) {
             matches.erase(matches.begin());

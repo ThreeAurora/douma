@@ -14,7 +14,8 @@ static std::shared_ptr<const Engine> Fixture(Scheme scheme = DefaultJdeScheme())
     for (int i = 0; i < 16; ++i)
         data << "uiui\t普通" << i << "\ntest\t多字" << i << '\n';
     data << "test\t𠮷\nuiui\t试\nuiui\t试试看\nuiui\t试试\n"
-            "aniw\t①\naniw\t案\nxq\t修\nxq\t简词\n";
+            "aniw\t①\naniw\t案\nxq\t修\nxq\t简词\n"
+            "ouui\t欧式\novuim\t自定义\nobxq\t别名\n";
     CodeTable table;
     std::istringstream words(data.str());
     CHECK(table.LoadFromStream(words));
@@ -95,6 +96,80 @@ static void TestSessions() {
     CHECK(bridge.raw() == "uiui" && bridge.host() == "shishi");
 }
 
+static void TestPinyinInput() {
+    InputSession normal(Fixture());
+    normal.Begin("ovui");
+    CHECK(normal.raw() == "ovui" && normal.host() == "ovui");
+    normal.Begin("obxo");
+    CHECK(normal.Page().items.at(0).text == "别名");
+
+    auto scheme = DefaultJdeScheme();
+    scheme.full_pinyin_bridge = true;
+    InputSession bridge(Fixture(scheme));
+    bridge.Begin("bczi");
+    CHECK(bridge.raw() == "bczi" && bridge.host() == "baozi");
+    bridge.Begin("obz");
+    CHECK(bridge.raw() == "obz" && bridge.host() == "bz");
+    bridge.Begin("obxo");
+    CHECK(bridge.host() == "bxo" && bridge.Page().items.empty());
+    const auto one = bridge.Begin("ou");
+    CHECK(bridge.host() == "sh");
+    const auto two = bridge.Begin("osh");
+    CHECK(bridge.host() == "sh" && bridge.raw() == "osh");
+    CHECK(!bridge.ApplyNative(one, {"旧"}) && bridge.ApplyNative(two, {"新"}));
+    const auto singleO = bridge.Begin("o");
+    CHECK(bridge.raw() == "o" && bridge.host() == "o");
+    const auto doubleO = bridge.Append('o');
+    CHECK(bridge.raw() == "oo" && bridge.host() == "o");
+    CHECK(!bridge.ApplyNative(singleO, {"旧"}) && bridge.ApplyNative(doubleO, {"喔"}));
+    bridge.Backspace();
+    CHECK(bridge.raw() == "o" && bridge.host() == "o");
+    const auto stale = bridge.Append('v');
+    CHECK(bridge.raw() == "ov" && bridge.host() == "zh");
+    bridge.Append('u');
+    const auto current = bridge.Append('i');
+    CHECK(bridge.raw() == "ovui" && bridge.host() == "zhshch");
+    CHECK(!bridge.ApplyNative(stale, {"旧结果"}));
+    CHECK(bridge.ApplyNative(current, {"这是车"}));
+    const auto five = bridge.Append('m');
+    CHECK(bridge.raw() == "ovuim" && bridge.host() == "zhshchm");
+    CHECK(bridge.Page().items.at(0).text == "自定义");
+    CHECK(bridge.ApplyNative(five, {"整句首选", "自定义"}));
+    CHECK(bridge.Page().items.at(0).native_index == 0);
+    CHECK(bridge.Page().items.at(1).native_index == 1);
+    bridge.Backspace();
+    CHECK(!bridge.ApplyNative(five, {"过期"}) && bridge.host() == "zhshch");
+    bridge.Backspace();
+    bridge.Backspace();
+    bridge.Backspace();
+    CHECK(bridge.raw() == "o" && bridge.host() == "o");
+    CHECK(!bridge.Backspace() && bridge.raw().empty() && bridge.host().empty());
+
+    bridge.Begin("ouui");
+    CHECK(bridge.Page().items.at(0).text == "欧式" && bridge.host() == "shshch");
+    bridge.Begin("ofyu");
+    CHECK(bridge.Page().items.at(0).text == "①");
+    const auto selected = bridge.Select(bridge.Page().revision, 0);
+    CHECK(selected && selected->text == "①");
+    CHECK(bridge.raw().empty() && bridge.host().empty());
+    bridge.Begin("uiuic");
+    CHECK(bridge.host() == "shishic" && bridge.Page().items.at(0).text == "试试");
+
+    std::istringstream alternate("initials_prefix=op\n");
+    CHECK(LoadSchemeOverrides(alternate, scheme));
+    InputSession twoKeys(Fixture(scheme));
+    twoKeys.Begin("ouui");
+    CHECK(twoKeys.host() == "oushi");
+    twoKeys.Begin("opvui");
+    CHECK(twoKeys.raw() == "opvui" && twoKeys.host() == "zhshch");
+    twoKeys.Begin("opv");
+    CHECK(twoKeys.host() == "zh");
+    twoKeys.Backspace();
+    CHECK(twoKeys.host() == "op");
+    twoKeys.Backspace();
+    CHECK(twoKeys.host() == "o");
+}
+
 static void TestNativeState() {
     InputSession s(Fixture(), 4);
     const auto request = s.Begin("aniw");
@@ -149,6 +224,7 @@ static void TestImport() {
 int main() {
     TestPages();
     TestSessions();
+    TestPinyinInput();
     TestNativeState();
     TestImport();
 }

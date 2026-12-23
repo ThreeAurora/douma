@@ -20,6 +20,46 @@ int main() {
     CHECK(aux.LoadFromStream(letters));
     auto engine = std::make_shared<Engine>(std::move(table), std::move(aux));
     douma::windows::InputAdapter host(engine, 3);
+    auto pinyin = DefaultJdeScheme();
+    pinyin.full_pinyin_bridge = true;
+    auto pinyinEngine = std::make_shared<Engine>(CodeTable{}, AuxTable{}, pinyin);
+    douma::windows::InputAdapter bridge(pinyinEngine);
+    bridge.Focus({1, 2, 3});
+    CHECK(bridge.Composition("nihc") && bridge.host_code() == "nihao");
+    CHECK(bridge.raw_code() == "nihc");
+    CHECK(bridge.Composition("owm") && bridge.host_code() == "wm");
+    CHECK(bridge.raw_code() == "owm");
+    CHECK(bridge.Composition("ow") && bridge.host_code() == "w");
+    bridge.Focus({1, 2, 4});
+    CHECK(bridge.host_code().empty());
+    CHECK(bridge.Composition("owjtilygbz") && bridge.host_code() == "wjtchlygbz");
+
+    // Keep raw keys and the full-pinyin spelling distinct on every edit.
+    std::istringstream settings("preset=jde\nfull_pinyin_bridge=true\nsingle_letter_initials=true\n");
+    CHECK(LoadSchemeOverrides(settings, pinyin));
+    douma::windows::InputAdapter initials(std::make_shared<Engine>(CodeTable{}, AuxTable{}, pinyin));
+    initials.Focus({1, 2, 5});
+    CHECK(initials.Composition("o") && initials.host_code() == "o");
+    CHECK(initials.Composition("ow") && initials.host_code() == "w");
+    CHECK(initials.Composition("owj") && initials.host_code() == "wj");
+    CHECK(initials.Composition("owjt") && initials.host_code() == "wjt");
+    CHECK(initials.Composition("owjti") && initials.host_code() == "wjtc");
+    CHECK(initials.Composition("owjtil") && initials.host_code() == "wjtcl");
+    CHECK(initials.Composition("owjti") && initials.host_code() == "wjtc");
+    CHECK(initials.raw_code() == "owjti");
+    CHECK(initials.Composition("owjt") && initials.host_code() == "wjt");
+    const auto sentence = initials.Composition("owjtilygbz");
+    CHECK(initials.raw_code() == "owjtilygbz" && initials.host_code() == "wjtclygbz");
+    CHECK(initials.Candidates(sentence, {"我今天吃了一个包子", "我今天吃了一个标准"}));
+    CHECK(initials.Page().items.at(0).native_index == 0);
+    CHECK(initials.Composition("owjtilygb") && initials.host_code() == "wjtclygb");
+    CHECK(initials.Composition("owjtclygbz") && initials.host_code() == "wjtclygbz");
+    CHECK(initials.Composition("ovui") && initials.host_code() == "zsc");
+    CHECK(initials.Composition("ovuih") && initials.host_code() == "zsch");
+    initials.Cancel();
+    CHECK(initials.Composition("uiui") && initials.host_code() == "shishi");
+    CHECK(initials.Composition("bczi") && initials.host_code() == "baozi");
+
     CHECK(!host.Composition("a"));
     host.Focus({1, 2, 3});
     auto old = host.Composition("uiui");

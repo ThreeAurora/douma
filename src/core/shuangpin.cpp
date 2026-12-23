@@ -33,6 +33,17 @@ void AppendSyllable(std::string& out, std::string_view piece) {
     out.append(piece.data(), piece.size());
 }
 
+std::string DecodeInitials(std::string_view keys, bool single_letter = false) {
+    std::string initials;
+    for (const char key : keys) {
+        auto initial = InitialForLetter(key);
+        if (initial.empty()) return {};
+        if (single_letter) initial.resize(1);
+        AppendSyllable(initials, initial);
+    }
+    return initials;
+}
+
 std::string StripSeparators(std::string_view text) {
     std::string out;
     out.reserve(text.size());
@@ -104,121 +115,38 @@ ShuangpinDecoded DecodeShuangpin(std::string_view keys) {
         }
     }
 
-    // 2. Per-key initials decoding (abbreviated sentence / 简句).
-    {
-        std::string initials;
-        bool ok = true;
-        for (const char key : keys) {
-            const std::string initial = InitialForLetter(key);
-            if (initial.empty()) {
-                ok = false;
-                break;
-            }
-            AppendSyllable(initials, initial);
-        }
-        if (ok && !initials.empty()) {
-            result.initials = std::move(initials);
-            result.initials_ok = true;
-        }
-    }
-
+    result.initials = DecodeInitials(keys);
+    result.initials_ok = !result.initials.empty();
     return result;
 }
 
 PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
                                     const AliasEngine& aliases,
                                     bool aux_enabled,
-                                    std::size_t aux_base_len) {
-    PinyinExpansion out;
-    if (raw_keys.empty()) {
-        return out;
+                                    std::size_t aux_base_len,
+                                    std::string_view initials_prefix,
+                                    bool single_letter_initials) {
+    if (raw_keys.empty()) return {};
+
+    // Handle the prefix before pair aliases. In a sentence, xo is x followed by o.
+    if (HasInitialsPrefix(raw_keys, initials_prefix)) {
+        const auto syllables = DecodeInitials(raw_keys.substr(initials_prefix.size()),
+                                              single_letter_initials);
+        if (syllables.empty()) return {};
+        return {ExpansionMode::InitialsSentence, syllables, StripSeparators(syllables)};
     }
 
-    // Apply scheme alias mapping before syllable decoding so JDE pairs
-    // (xo->xq, qo->qx, cl->cs, zl->zs) resolve consistently.
-    // Input is strictly interpreted under deterministic raw-shuangpin grammar:
-    //   1. 5-key aux query (valid 4-key shuangpin base + 1 aux letter) -> FullSyllables
-    //   2. Valid shuangpin pairs (or 1..3-key valid prefix) -> FullSyllables
-    //   3. Invalid shuangpin pairs or non-aux odd length >= 5 -> InitialsSentence
-    const std::string mapped = aliases.MapFullCode(raw_keys);
-    const ShuangpinDecoded decoded = DecodeShuangpin(mapped);
-
-    // 1-2 keys: prefer double-pinyin syllable if valid, otherwise initials.
-    if (raw_keys.size() <= 2) {
-        if (decoded.full_ok) {
-            out.mode = ExpansionMode::FullSyllables;
-            out.syllables = decoded.full;
-            out.letters = StripSeparators(decoded.full);
-            return out;
-        }
-        if (decoded.initials_ok) {
-            out.mode = ExpansionMode::InitialsSentence;
-            out.syllables = decoded.initials;
-            out.letters = StripSeparators(decoded.initials);
-            return out;
-        }
-        return out;
-    }
-
-    // 3 keys: keep monotonic full-pinyin prefix when typing a 4-key word (e.g. uiu -> shi'sh),
-    // immediately switch to abbreviated sentence when pair 0-1 is invalid (e.g. bzd -> b'z'd).
-    if (raw_keys.size() == 3) {
-        if (decoded.full_ok) {
-            out.mode = ExpansionMode::FullSyllables;
-            out.syllables = decoded.full;
-            out.letters = StripSeparators(decoded.full);
-            return out;
-        }
-        if (decoded.initials_ok) {
-            out.mode = ExpansionMode::InitialsSentence;
-            out.syllables = decoded.initials;
-            out.letters = StripSeparators(decoded.initials);
-            return out;
-        }
-        return out;
-    }
-
-    // 5-key auxiliary-code query (e.g. uiuic = uiui + c): keep full-pinyin expansion
-    // when the base 4 keys form valid double-pinyin syllables, so 5-code aux works.
-    if (aux_enabled && raw_keys.size() == aux_base_len + 1 && decoded.full_ok) {
-        out.mode = ExpansionMode::FullSyllables;
-        out.syllables = decoded.full;
-        out.letters = StripSeparators(decoded.full);
-        return out;
-    }
-
-    // Even length >= 4: complete double-pinyin when all pairs are valid (e.g. uiui, ksgeyihz);
-    // otherwise automatically switch to full-pinyin abbreviated sentence (e.g. wjyglz -> w'j'y'g'l'z)!
-    if ((raw_keys.size() % 2) == 0) {
-        if (decoded.full_ok) {
-            out.mode = ExpansionMode::FullSyllables;
-            out.syllables = decoded.full;
-            out.letters = StripSeparators(decoded.full);
-            return out;
-        }
-        if (decoded.initials_ok) {
-            out.mode = ExpansionMode::InitialsSentence;
-            out.syllables = decoded.initials;
-            out.letters = StripSeparators(decoded.initials);
-            return out;
-        }
-        return out;
-    }
-
-    // Odd length >= 5 (non-aux, e.g. vyuma, nvuzmla): prefer abbreviated sentence initials!
-    if (decoded.initials_ok) {
-        out.mode = ExpansionMode::InitialsSentence;
-        out.syllables = decoded.initials;
-        out.letters = StripSeparators(decoded.initials);
-        return out;
-    }
-    if (decoded.full_ok) {
-        out.mode = ExpansionMode::FullSyllables;
-        out.syllables = decoded.full;
-        out.letters = StripSeparators(decoded.full);
-        return out;
-    }
-    return out;
+    const auto decoded = DecodeShuangpin(aliases.MapFullCode(raw_keys));
+    // Keep completed syllables while the next pair is being typed. Disabling
+    // the prefix restores the previous odd-length abbreviation rule.
+    const bool auxiliary = aux_enabled && raw_keys.size() - 1 == aux_base_len;
+    const bool legacy_shortcut = initials_prefix.empty() && raw_keys.size() >= 5 &&
+                                 raw_keys.size() % 2 != 0 && !auxiliary;
+    if (decoded.full_ok && !legacy_shortcut)
+        return {ExpansionMode::FullSyllables, decoded.full, StripSeparators(decoded.full)};
+    if (decoded.initials_ok)
+        return {ExpansionMode::InitialsSentence, decoded.initials, StripSeparators(decoded.initials)};
+    return {};
 }
 
 }  // namespace douma::core

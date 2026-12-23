@@ -10,35 +10,26 @@
 #include <windows.h>
 #include <imm.h>
 #include <msctf.h>
+#include "../platforms/windows/tsf_candidates.h"
 
 #include <cstdio>
 #include <string>
 #include <vector>
 
 namespace {
+using douma::windows::CandidateListElement;
+using douma::windows::kIidCandidateList;
+
 constexpr GUID kClsidThreadMgr = {0x529a9e6b, 0x6587, 0x4f23, {0xab, 0x9e, 0x9c, 0x7d, 0x68, 0x3e, 0x3c, 0x50}};
 constexpr GUID kClsidProfiles = {0x33c53a50, 0xf456, 0x4884, {0xb0, 0x49, 0x85, 0xfd, 0x64, 0x3e, 0xcf, 0xed}};
 constexpr GUID kIidThreadMgrEx = {0x3e90ade3, 0x7594, 0x4cb0, {0xbb, 0x58, 0x69, 0x62, 0x8f, 0x5f, 0x45, 0x8c}};
 constexpr GUID kIidSource = {0x4ea48a35, 0x60ae, 0x446f, {0x8f, 0xd6, 0xe6, 0xa8, 0xd8, 0x24, 0x59, 0xf7}};
 constexpr GUID kIidElementMgr = {0xea1ea135, 0x19df, 0x11d7, {0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
 constexpr GUID kIidElementSink = {0xea1ea136, 0x19df, 0x11d7, {0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
-constexpr GUID kIidCandidateList = {0xea1ea138, 0x19df, 0x11d7, {0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
 constexpr GUID kIidBehavior = {0x85fad185, 0x58ce, 0x497a, {0x94, 0x60, 0x35, 0x53, 0x66, 0xb6, 0x4b, 0x9a}};
 constexpr GUID kIidReading = {0xea1ea139, 0x19df, 0x11d7, {0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
 constexpr GUID kIidProfileMgr = {0x71c6e74c, 0x0f28, 0x11d8, {0xa8, 0x2a, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
 constexpr GUID kCatKeyboard = {0x34745c63, 0xb2f0, 0x4784, {0x8b, 0x67, 0x5e, 0x12, 0xc8, 0x70, 0x1a, 0x31}};
-
-// Declared here because MinGW's msctf.h lacks it. Method order follows the SDK.
-struct CandidateListElement : public ITfUIElement {
-    virtual HRESULT STDMETHODCALLTYPE GetUpdatedFlags(DWORD* flags) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetDocumentMgr(ITfDocumentMgr** manager) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetCount(UINT* count) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetSelection(UINT* index) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetString(UINT index, BSTR* text) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetPageIndex(UINT* index, UINT size, UINT* count) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetPageIndex(UINT* index, UINT count) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetCurrentPage(UINT* page) = 0;
-};
 
 struct CandidateListBehavior : public CandidateListElement {
     virtual HRESULT STDMETHODCALLTYPE SetSelection(UINT index) = 0;
@@ -47,6 +38,7 @@ struct CandidateListBehavior : public CandidateListElement {
 };
 
 constexpr DWORD kNoElement = DWORD(-1);  // TF_INVALID_UIELEMENTID
+constexpr UINT kInspectElement = WM_APP + 1;
 HWND window, editor;
 ITfUIElementMgr* elements = nullptr;
 bool show_native = false;
@@ -75,6 +67,12 @@ struct Observation {
 };
 Observation seen;
 
+// Doubao 1.1.3.7 can still be constructing the list while it notifies the sink.
+// Resolve the ID on the same STA after TSF has returned to the window loop.
+void QueueInspection(DWORD id) {
+    if (window && id != kNoElement) PostMessageW(window, kInspectElement, id, 0);
+}
+
 void Inspect(DWORD id) {
     ITfUIElement* element = nullptr;
     if (!elements || FAILED(elements->GetUIElement(id, &element)) || !element) return;
@@ -91,15 +89,22 @@ void Inspect(DWORD id) {
     if (SUCCEEDED(element->QueryInterface(kIidCandidateList, reinterpret_cast<void**>(&list))) && list) {
         ++seen.candidate_lists;
         seen.list_id = id;
-        UINT count = 0;
-        list->GetCount(&count);
-        list->GetSelection(&seen.selection);
-        list->GetCurrentPage(&seen.page);
         seen.words.clear();
-        for (UINT i = 0; i < count && i < 20; ++i) {
-            BSTR word = nullptr;
-            if (SUCCEEDED(list->GetString(i, &word))) seen.words.push_back(Utf8(word));
-            SysFreeString(word);
+        seen.selection = seen.page = 0;
+        UINT count = 0;
+        if (SUCCEEDED(list->GetCount(&count)) && count) {
+            list->GetSelection(&seen.selection);
+            list->GetCurrentPage(&seen.page);
+            for (UINT i = 0; i < count && i < 20; ++i) {
+                BSTR word = nullptr;
+                if (list->GetString(i, &word) != S_OK || !word) {
+                    // A gap would shift later indices and invalidate the digit-2 check.
+                    SysFreeString(word);
+                    break;
+                }
+                seen.words.push_back(Utf8(word, static_cast<int>(SysStringLen(word))));
+                SysFreeString(word);
+            }
         }
         list->Release();
     }
@@ -131,16 +136,20 @@ public:
     STDMETHODIMP BeginUIElement(DWORD id, BOOL* show) override {
         if (show) *show = show_native ? TRUE : FALSE;
         ++seen.begin;
-        Inspect(id);
+        QueueInspection(id);
         return S_OK;
     }
     STDMETHODIMP UpdateUIElement(DWORD id) override {
         ++seen.update;
-        Inspect(id);
+        QueueInspection(id);
         return S_OK;
     }
-    STDMETHODIMP EndUIElement(DWORD) override {
+    STDMETHODIMP EndUIElement(DWORD id) override {
         ++seen.end;
+        if (seen.list_id == id) {
+            seen.list_id = kNoElement;
+            seen.words.clear();
+        }
         return S_OK;
     }
 
@@ -178,10 +187,10 @@ std::string CompositionString() {
     std::string out = "-";
     if (auto context = ImmGetContext(editor)) {
         const LONG bytes = ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0);
-        if (bytes > 0 && bytes < 4096) {
-            std::wstring text(bytes / 2, L'\0');
-            ImmGetCompositionStringW(context, GCS_COMPSTR, text.data(), bytes);
-            out = Utf8(text.c_str(), int(text.size()));
+        if (bytes > 0 && bytes < 4096 && bytes % sizeof(wchar_t) == 0) {
+            std::wstring text(bytes / sizeof(wchar_t), L'\0');
+            if (ImmGetCompositionStringW(context, GCS_COMPSTR, text.data(), bytes) == bytes)
+                out = Utf8(text.c_str(), int(text.size()));
         }
         ImmReleaseContext(editor, context);
     }
@@ -237,6 +246,10 @@ std::string ActiveProfile(ITfInputProcessorProfileMgr* profiles) {
 }
 
 LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == kInspectElement) {
+        Inspect(static_cast<DWORD>(wp));
+        return 0;
+    }
     if (msg == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -377,6 +390,7 @@ int main(int argc, char** argv) {
     source->UnadviseSink(cookie);
     source->Release();
     elements->Release();
+    elements = nullptr;
     threads->Deactivate();
     threads->Release();
     if (profiles) profiles->Release();

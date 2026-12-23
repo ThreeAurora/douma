@@ -110,6 +110,27 @@ int main() {
         CHECK(engine.Compose(q).size() == count);
     }
 
+    // The full-pinyin engine's contextual #1 must survive personal table merging,
+    // including the case where the same item occurs later in the table.
+    auto pinyin = DefaultJdeScheme();
+    pinyin.full_pinyin_bridge = true;
+    const auto sentences = MakeEngine(pinyin);
+    Query sentence;
+    sentence.current = {"uiui", {"时事", "试试", "其他"}};
+    auto ranked = sentences.Compose(sentence);
+    CHECK(ranked.size() == 4 && ranked[0].native_index == 0 && ranked[0].text == "时事");
+    CHECK(ranked[1].native_index == 1 && ranked[1].text == "试试");
+    sentence.current.words = {"实时", "时事"};
+    ranked = sentences.Compose(sentence);
+    CHECK(ranked.size() == 3 && ranked[0].native_index == 0 && ranked[0].text == "实时");
+    CHECK(ranked[1].text == "试试" && !ranked[1].native_index);
+    sentence.current = {"ofyu", {"原生"}};
+    CHECK(sentences.Compose(sentence).at(0).text == "①");
+    sentence.current = {"uiuic", {"原生"}};
+    CHECK(sentences.Compose(sentence).at(0).text == "试试");
+    sentence.current = {"uiui", {}, NativeState::Unavailable};
+    CHECK(sentences.Compose(sentence).at(0).text == "试试");
+
     // Auxiliary de-duplication switches to hashing without forgetting the first 16.
     q = Query{};
     q.current.code = "uiuic";

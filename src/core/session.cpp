@@ -61,10 +61,12 @@ std::uint64_t InputSession::Edit(std::string code) {
     }
     query_.current = std::move(next);
     const AliasEngine aliases(scheme);
-    host_ = scheme.alias_remap_input_keys ? aliases.MapFullCode(raw()) : raw();
     if (scheme.full_pinyin_bridge) {
-        const auto expansion = ExpandForFullPinyin(raw(), aliases, scheme.aux_enabled, base);
-        if (!expansion.letters.empty()) host_ = expansion.letters;
+        host_ = ExpandForFullPinyin(raw(), aliases, scheme.aux_enabled, base,
+                                    scheme.initials_prefix, scheme.single_letter_initials).letters;
+        if (host_.empty()) host_ = raw();
+    } else {
+        host_ = scheme.alias_remap_input_keys ? aliases.MapFullCode(raw()) : raw();
     }
     Render();
     return RequestNative();

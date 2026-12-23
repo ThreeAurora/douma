@@ -24,6 +24,7 @@ public:
     // Answer each returned request once: Candidates, or Unavailable when the host
     // cannot read the native list. Never report an unreadable list as empty.
     std::uint64_t Composition(std::string raw);
+    const std::string& raw_code() const { return session_.raw(); }
     const std::string& host_code() const { return session_.host(); }
     bool Candidates(std::uint64_t request, std::vector<std::string> words,
                     std::vector<core::NativeKind> kinds = {});

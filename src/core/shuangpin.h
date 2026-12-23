@@ -38,12 +38,25 @@ std::string InitialForLetter(char key);
 // Decode raw keys into both full-syllable and initials interpretations.
 ShuangpinDecoded DecodeShuangpin(std::string_view keys);
 
-// Decide how to translate Xiaohe raw keystrokes for Doubao's Full-Pinyin engine
-// so both complete double-pinyin sentences AND full-pinyin abbreviated sentences
-// (简句, e.g. wjyglz -> 我举一个例子, vyuma -> 这有什么啊) work seamlessly.
+// A lone prefix is still ordinary input. The prefix only becomes a command
+// once there is an initial to send to the full-pinyin engine.
+inline bool HasInitialsPrefix(std::string_view keys, std::string_view prefix) {
+    return !prefix.empty() && keys.size() > prefix.size() && keys.starts_with(prefix);
+}
+
+// A fifth key can filter a four-key word or continue an explicit sentence.
+// Lookup and selection must agree about which of those two actions it represents.
+inline bool IsAuxiliaryQuery(std::string_view code, const Scheme& scheme) {
+    return scheme.aux_enabled && !code.empty() && code.size() - 1 == scheme.aux_base_len &&
+           !(scheme.full_pinyin_bridge && HasInitialsPrefix(code, scheme.initials_prefix));
+}
+
+// The returned spelling is for the query only. Keep raw_keys for display and lookup.
 PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
                                     const AliasEngine& aliases,
                                     bool aux_enabled = true,
-                                    std::size_t aux_base_len = 4);
+                                    std::size_t aux_base_len = 4,
+                                    std::string_view initials_prefix = "o",
+                                    bool single_letter_initials = false);
 
 }  // namespace douma::core
