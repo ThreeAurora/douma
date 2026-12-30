@@ -94,6 +94,8 @@ single_letter_initials=true
 
 ## 可用范围
 
+在豆包输入法 **1.2.2.16** 上，若直接打 `nihc` 得到“你好”，而 `nihao` 被拆成 `ni'ha'o`，请先检查豆包的拼音方案。试用“双拼转全拼”时，豆包应设为中文全拼。新版的常驻适配仍待完成。[候选读取记录](official.md#windows-12216-候选读取)
+
 在豆包输入法 **1.1.3.7** 上，预览窗口已验证原码显示、查询、候选合并和选词，快捷键输入条已验证将拼音交回原输入框。在 **1.2.0.15** 上，普通输入框已验证直接输入 `wjtclygbz` 后按空格选词。这次直接输入的测试只覆盖豆包全拼。[本机验证记录](official.md#本窗口试用) · [安装指南](guide.md#安装豆码)
 
 ### 预览窗口的输入与选词
@@ -108,13 +110,14 @@ single_letter_initials=true
 cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release
 cmake --build build/host --config Release --target DoumaPinyin
 cmake --build build/host --config Release --target DoumaPreview
+cmake --build build/host --config Release --target TsfProbe
 ```
 
 把 `code_table.txt` 放入 `DoumaPreview.exe` 旁的 `data/` 目录即可自动载入。可选文件有 `custom_entries.txt`、`aux1.tsv` 和 `scheme.ini`。没有基础码表时，程序提供少量示例，可试 `aniw`、`ofyu` 和 `msd`。
 
 ## 对照豆包的候选查询接口
 
-用上面的构建命令生成 `TsfProbe.exe`。在 Windows 终端中切到豆包中文全拼，关闭大写锁定。探针针对当前输入法运行，打开临时窗口后有三秒钟可以切换输入法。测试期间保持该窗口在前台。
+用上面的构建命令生成 `TsfProbe.exe`。在程序所在目录打开 PowerShell，切到豆包中文全拼，关闭大写锁定。探针针对当前输入法运行，打开临时窗口后有三秒钟可以切换输入法。测试期间保持该窗口在前台。
 
 ```powershell
 .\TsfProbe.exe --apis

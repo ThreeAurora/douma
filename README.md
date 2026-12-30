@@ -4,13 +4,13 @@
 
 给常用的人名、地名和短语设个短码，打字时直接在豆包候选栏里选。写长句时，继续用豆包的整句输入和联想。
 
-豆码内置简单鹤音形，也支持导入个人码表。一个编码可以对应多个词，你可以把常用词排在前面。Windows 电脑和安卓手机可以共用一份码表。
+豆码支持多种码表，默认使用简单鹤音形。你也可以导入自己的码表，把同一个编码下的常用词排在前面。Windows 电脑和安卓手机可以共用一份码表。
 
-[下载测试版](https://github.com/ThreeAurora/douma/releases) · [安装指南](docs/guide.md#安装豆码) · [更换词库](docs/guide.md#更换词库) · [反馈问题](https://github.com/ThreeAurora/douma/issues)
+[下载豆码](https://github.com/ThreeAurora/douma/releases) · [下载豆包输入法最新版（官网）](https://ime.doubao.com/pc) · [安装指南](docs/guide.md#安装豆码) · [更换词库](docs/guide.md#更换词库) · [反馈问题](https://github.com/ThreeAurora/douma/issues)
 
 ## 下载与安装
 
-豆码 `v0.1.0-beta.2` 适配以下版本。安装前请核对豆包输入法版本。
+豆码 `v0.1.0-beta.2` 适配下表中的版本。官网会更新安装包，下载前请核对版本号。**Windows 版豆包输入法 1.2.2.16 的豆码常驻功能尚待适配。** [查看兼容性记录](docs/official.md#windows-12216-候选读取)
 
 | 设备 | 豆包输入法 | 安装方式 |
 |---|---|---|
@@ -24,6 +24,6 @@
 ## 当前源码中的新功能
 
 - **方案与个人词库**　调整单个候选的位置，隐藏生僻词，或用 `.douma` 文件在电脑和手机之间迁移整套方案。[管理方案](docs/guide.md#方案与个人词库)
-- **Windows 双拼简句**　把豆包设为全拼，按小鹤双拼打字。输入 `bczi` 查 `baozi`，首键加 `o` 后按声母输入，像 `obz` 就查 `bz`。[试用方式与验证范围](docs/pinyin.md)
+- **Windows 双拼简句**　把豆包设为全拼，按小鹤双拼打字。`bczi` 查 `baozi`，`obz` 按声母查 `bz`。长句支持自动识别简拼，也可以试用双拼和简拼混输。[试用方式与验证范围](docs/pinyin.md)
 
 豆码由社区独立开发，供个人学习和使用。[使用与开发指南](docs/guide.md) · [开发路线图](ROADMAP.md)

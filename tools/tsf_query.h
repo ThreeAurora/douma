@@ -77,7 +77,7 @@ inline HRESULT Alternates(ITfThreadMgr* mgr, TfClientId client, ITfFnGetLinguist
     HRESULT result = E_FAIL;
     hr = context->RequestEditSession(client, edit.Get(), TF_ES_SYNC | TF_ES_READWRITE, &result);
     if (hr == S_OK) hr = result;
-    if (hr == S_OK && edit->range) hr = fn->GetAlternates(edit->range.Get(), list);
+    if (hr == S_OK && edit.Get()->range) hr = fn->GetAlternates(edit.Get()->range.Get(), list);
     else std::printf("  range setup failed hr=%08lx\n", static_cast<unsigned long>(hr));
     doc->Pop(TF_POPF_ALL);
     return hr;
