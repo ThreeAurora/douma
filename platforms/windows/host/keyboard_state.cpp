@@ -21,7 +21,7 @@ bool KeyboardState::Reset() {
 KeyDiff KeyboardState::SpellingDiff(const core::Scheme& scheme) {
     std::string target;
     if (!raw.empty()) {
-        auto expansion = core::ExpandForFullPinyin(raw, core::AliasEngine(scheme), scheme.aux_enabled,
+        auto expansion = core::ExpandForFullPinyin(raw, scheme, scheme.aux_enabled,
                                                   scheme.aux_base_len, scheme.initials_prefix,
                                                   scheme.single_letter_initials, scheme.mixed_pinyin);
         target = expansion.letters.empty() ? raw : std::move(expansion.letters);
@@ -36,7 +36,7 @@ KeyDiff KeyboardState::SpellingDiff(const core::Scheme& scheme) {
 
 char KeyboardState::TrackAlias(const core::Scheme& scheme) {
     const bool remap = scheme.alias_remap_input_keys && raw.size() % 2 == 0;
-    const char mapped = remap ? core::AliasEngine(scheme).MapFullCode(raw).back() : raw.back();
+    const char mapped = remap ? core::MapFullCode(scheme, raw).back() : raw.back();
     sent_host.push_back(mapped);
     return mapped;
 }

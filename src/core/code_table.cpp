@@ -165,19 +165,19 @@ std::vector<Word> CodeTable::LookupImpl(std::string_view code, std::size_t limit
 }
 
 std::vector<std::string> CodeTable::Matches(std::string_view code, std::size_t limit,
-                                            const AliasEngine& aliases,
+                                            const Scheme* aliases,
                                             bool exclude_abbreviated_on_alias) const {
     auto words = MatchViews(code, limit, aliases, exclude_abbreviated_on_alias);
     return {words.begin(), words.end()};
 }
 
 std::vector<std::string_view> CodeTable::MatchViews(std::string_view code, std::size_t limit,
-                                                    const AliasEngine& aliases,
+                                                    const Scheme* aliases,
                                                     bool exclude_abbreviated_on_alias) const {
     if (code.empty() || limit == 0) {
         return {};
     }
-    const auto variants = aliases.ExpandVariants(code, true);
+    const auto variants = aliases ? ExpandVariants(*aliases, code, true) : std::vector<std::string>{};
     if (variants.size() <= 1) {
         return LookupImpl<std::string_view>(code, limit, false);
     }

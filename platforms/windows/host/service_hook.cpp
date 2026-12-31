@@ -236,9 +236,10 @@ void InjectDoumaCandidates(void* ranked_result) {
         cached_native = g_aux_cache.Update(epoch, raw, native_words, data->scheme);
     }
 
-    PipelineRequest req;
+    constexpr std::size_t page_size = 9;
+    PlanRequest req;
     req.code = raw;
-    req.page_size = 9;
+    req.full_pinyin_bridge = bridge;
     req.single_char_mode = single_char;
     req.native_known = true;
     req.native_count = native_words.size();
@@ -247,10 +248,8 @@ void InjectDoumaCandidates(void* ranked_result) {
     }
     req.cached_native_words = std::move(cached_native);
 
-    auto scheme = data->scheme;
-    scheme.full_pinyin_bridge = bridge;
-    const CandidatePipeline pipeline(scheme, data->table, &data->aux);
-    auto plan = pipeline.Evaluate(req);
+    const auto& scheme = data->scheme;
+    auto plan = BuildInsertionPlan(scheme, data->table, &data->aux, req);
     // A personal table can have arbitrarily many words at one code. Respect
     // the same native list bound when adding entries as when reading them.
     LimitInsertions(plan, native_count);
@@ -261,7 +260,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     void* template_cand = index ? begin[*index] : nullptr;
     const auto plan_count = plan.items.size();
     const auto insert_index = plan.insert_index;
-    auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
+    auto choices = MergeCandidates(snapshot, std::move(plan), page_size);
 
     // Move matching native objects with their metadata intact, before any insert
     // can reallocate the host vector.
@@ -274,7 +273,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     // The promoted matches now occupy the first native slots. Keep those
     // host-owned objects at the end and insert marked phrases in their place.
     if (const auto promoted = DetachOneKeyPrefix(choices, raw.size(), insert_index,
-                                                 plan_count, req.page_size)) {
+                                                 plan_count, page_size)) {
         std::rotate(begin, begin + promoted, begin + native_count);
     }
 

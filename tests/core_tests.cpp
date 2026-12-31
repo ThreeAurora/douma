@@ -2,7 +2,7 @@
 #include "core/alias_rule.h"
 #include "core/aux_table.h"
 #include "core/code_table.h"
-#include "core/pipeline.h"
+#include "core/engine.h"
 #include "core/profile.h"
 #include "core/scheme.h"
 #include "core/shuangpin.h"
@@ -44,45 +44,44 @@ void TestUtf8Helpers() {
     EXPECT(cps[0] == cps[1]);
 }
 
-void TestAliasEngine() {
+void TestAliasRules() {
     const Scheme jde = DefaultJdeScheme();
-    AliasEngine alias(jde);
 
-    EXPECT(alias.MapPairSecond('x', 'o') == 'q');
-    EXPECT(alias.MapPairSecond('q', 'o') == 'x');
-    EXPECT(alias.MapPairSecond('c', 'l') == 's');
-    EXPECT(alias.MapPairSecond('z', 'l') == 's');
-    EXPECT(alias.MapPairSecond('a', 'b') == 'b');
+    EXPECT(MapPairSecond(jde, 'x', 'o') == 'q');
+    EXPECT(MapPairSecond(jde, 'q', 'o') == 'x');
+    EXPECT(MapPairSecond(jde, 'c', 'l') == 's');
+    EXPECT(MapPairSecond(jde, 'z', 'l') == 's');
+    EXPECT(MapPairSecond(jde, 'a', 'b') == 'b');
 
     // Length 2: syllable-level pairs are remapped too (alias_min_len == 2)
-    EXPECT(alias.MapFullCode("xo") == "xq");
-    EXPECT(alias.MapFullCode("cl") == "cs");
-    EXPECT(alias.MapFullCode("qo") == "qx");
-    EXPECT(alias.MapFullCode("zl") == "zs");
-    EXPECT(alias.MapFullCode("xoa") == "xqa");
-    EXPECT(alias.MapFullCode("x") == "x");
-    EXPECT(AliasEngine(GenericTableScheme()).MapFullCode("xo") == "xo");
+    EXPECT(MapFullCode(jde, "xo") == "xq");
+    EXPECT(MapFullCode(jde, "cl") == "cs");
+    EXPECT(MapFullCode(jde, "qo") == "qx");
+    EXPECT(MapFullCode(jde, "zl") == "zs");
+    EXPECT(MapFullCode(jde, "xoa") == "xqa");
+    EXPECT(MapFullCode(jde, "x") == "x");
+    EXPECT(MapFullCode(GenericTableScheme(), "xo") == "xo");
     std::istringstream words("xo\t原\nxq\t修\nxq\t简词\t99\n");
     CodeTable table;
     EXPECT(table.LoadFromStream(words));
     const std::vector<std::string> expected{"原", "修"};
-    EXPECT(table.Matches("xo", 3, alias) == expected);
+    EXPECT(table.Matches("xo", 3, &jde) == expected);
     // Length 4: pairs 0-1, 2-3
-    EXPECT(alias.MapFullCode("bkxo") == "bkxq");
-    EXPECT(alias.MapFullCode("cluh") == "csuh");
+    EXPECT(MapFullCode(jde, "bkxo") == "bkxq");
+    EXPECT(MapFullCode(jde, "cluh") == "csuh");
     // Length 5: pairs 0-1, 2-3; 5th char untouched
-    EXPECT(alias.MapFullCode("bkxoo") == "bkxqo");
-    EXPECT(alias.MapFullCode("abaxo") == "abaxo");
+    EXPECT(MapFullCode(jde, "bkxoo") == "bkxqo");
+    EXPECT(MapFullCode(jde, "abaxo") == "abaxo");
     // Length 6, 7, 8
-    EXPECT(alias.MapFullCode("xozlcl") == "xqzs cs" || alias.MapFullCode("xozlcl") == "xqzscs");
-    EXPECT(alias.MapFullCode("xozlcl") == "xqzscs");
-    EXPECT(alias.MapFullCode("xozlcla") == "xqzscsa");
-    EXPECT(alias.MapFullCode("xozlclqo") == "xqzscsqx");
+    EXPECT(MapFullCode(jde, "xozlcl") == "xqzs cs" || MapFullCode(jde, "xozlcl") == "xqzscs");
+    EXPECT(MapFullCode(jde, "xozlcl") == "xqzscs");
+    EXPECT(MapFullCode(jde, "xozlcla") == "xqzscsa");
+    EXPECT(MapFullCode(jde, "xozlclqo") == "xqzscsqx");
     // Length > 8: unchanged
-    EXPECT(alias.MapFullCode("xozlclqoa") == "xozlclqoa");
+    EXPECT(MapFullCode(jde, "xozlclqoa") == "xozlclqoa");
 
     // Variant expansion
-    const auto variants = alias.ExpandVariants("xocl");
+    const auto variants = ExpandVariants(jde, "xocl");
     EXPECT(variants.size() == 4);
     EXPECT(variants[0] == "xocl");
     EXPECT(variants[1] == "xqcl");
@@ -114,22 +113,21 @@ void TestCodeTableAndAliasExcludesAbbreviated() {
     EXPECT(table.size() == 15);
 
     const Scheme jde = DefaultJdeScheme();
-    AliasEngine alias(jde);
 
     // bkxo -> original branch gets "原码词", alias branch gets "冰袖" but NOT "不可小觑"
-    const auto bkxo = table.Matches("bkxo", 9, alias, true);
+    const auto bkxo = table.Matches("bkxo", 9, &jde, true);
     EXPECT(bkxo.size() == 2);
     EXPECT(bkxo[0] == "原码词");
     EXPECT(bkxo[1] == "冰袖");
 
     // Direct lookup of bkxq (not via alias) still includes 不可小觑 first
-    const auto bkxq = table.Matches("bkxq", 9, alias, true);
+    const auto bkxq = table.Matches("bkxq", 9, &jde, true);
     EXPECT(bkxq.size() == 2);
     EXPECT(bkxq[0] == "不可小觑");
     EXPECT(bkxq[1] == "冰袖");
 
     // cluh -> interleaves cluh (从商, 匆) and csuh (从上)
-    const auto cluh = table.Matches("cluh", 9, alias, true);
+    const auto cluh = table.Matches("cluh", 9, &jde, true);
     EXPECT(cluh.size() == 3);
     EXPECT(cluh[0] == "从商");
     EXPECT(cluh[1] == "从上");
@@ -367,7 +365,32 @@ void TestDictionaryFiles() {
     EXPECT(fs::remove(dir));
 }
 
-void TestPipelineRules() {
+void TestBridgeOverride() {
+    CodeTable table;
+    std::istringstream rows("obxo\t试试\t30\nobxoc\t原码\t20\nobxqc\t别名\t10\n");
+    EXPECT(table.LoadFromStream(rows));
+    AuxTable aux;
+    std::istringstream keys("char\taux\n试\tc\n");
+    EXPECT(aux.LoadFromStream(keys));
+
+    Scheme scheme = DefaultJdeScheme();
+    PlanRequest req;
+    req.code = "obxoc";
+    req.native_count = 1;
+    req.native_first_text = "原生";
+    req.full_pinyin_bridge = true;
+    const auto sentence = BuildInsertionPlan(scheme, table, &aux, req);
+    EXPECT(!sentence.aux_mode && sentence.insert_index == 1);
+    EXPECT(sentence.items.size() == 1 && sentence.items.front().text == "原码");
+
+    scheme.full_pinyin_bridge = true;
+    req.full_pinyin_bridge = false;
+    const auto filtered = BuildInsertionPlan(scheme, table, &aux, req);
+    EXPECT(filtered.aux_mode && filtered.insert_index == 0);
+    EXPECT(filtered.items.size() == 1 && filtered.items.front().text == "试试");
+}
+
+void TestInsertionPlan() {
     std::istringstream table_ss(
         "cluh\t从商\t50\n"
         "cluh\t匆\t10\n"
@@ -398,31 +421,28 @@ void TestPipelineRules() {
     EXPECT(aux.LoadFromStream(aux_ss));
 
     const Scheme jde = DefaultJdeScheme();
-    CandidatePipeline pipeline(jde, table, &aux);
 
     // A positive cap limits short codes only, regardless of native page space.
     {
         Scheme scheme = jde;
         scheme.max_candidates = 1;
-        CandidatePipeline limited(scheme, table, &aux);
-        PipelineRequest req;
+        PlanRequest req;
         req.native_count = 1;
-        req.page_size = 2;
         req.code = "ab";
-        EXPECT(limited.Evaluate(req).items.size() == 1);
+        EXPECT(BuildInsertionPlan(scheme, table, &aux, req).items.size() == 1);
         req.code = "ofyu";
-        EXPECT(limited.Evaluate(req).items.size() == 2);
+        EXPECT(BuildInsertionPlan(scheme, table, &aux, req).items.size() == 2);
         scheme.max_candidates = 0;
-        EXPECT(limited.Evaluate(req).items.empty());
+        EXPECT(BuildInsertionPlan(scheme, table, &aux, req).items.empty());
     }
 
     // 1. Placeholder rule on 4-code non-exempt with native candidate
     {
-        PipelineRequest req;
+        PlanRequest req;
         req.code = "abcd";
         req.native_count = 5;
         req.native_first_text = "原生首选";
-        const auto plan = pipeline.Evaluate(req);
+        const auto plan = BuildInsertionPlan(jde, table, &aux, req);
         EXPECT(plan.insert_index == 1);
         EXPECT(plan.placeholder_replaced);
         EXPECT(plan.items.size() == 1);
@@ -431,10 +451,10 @@ void TestPipelineRules() {
 
     // 2. Placeholder rule on 4-code non-exempt WITHOUT native candidate -> keep ①
     {
-        PipelineRequest req;
+        PlanRequest req;
         req.code = "abcd";
         req.native_count = 0;
-        const auto plan = pipeline.Evaluate(req);
+        const auto plan = BuildInsertionPlan(jde, table, &aux, req);
         EXPECT(plan.insert_index == 0);
         EXPECT(!plan.placeholder_replaced);
         EXPECT(plan.items.size() == 2);
@@ -443,11 +463,11 @@ void TestPipelineRules() {
 
     // 3. Placeholder exempt code "ofyu" -> keep ① even with native candidate
     {
-        PipelineRequest req;
+        PlanRequest req;
         req.code = "ofyu";
         req.native_count = 5;
         req.native_first_text = "原生";
-        const auto plan = pipeline.Evaluate(req);
+        const auto plan = BuildInsertionPlan(jde, table, &aux, req);
         EXPECT(plan.insert_index == 0);
         EXPECT(!plan.placeholder_replaced);
         EXPECT(plan.items[0].text == "①");
@@ -455,11 +475,11 @@ void TestPipelineRules() {
 
     // 4. Placeholder on 2-code (<4) -> keep ①, and short code limit = 3
     {
-        PipelineRequest req;
+        PlanRequest req;
         req.code = "ab";
         req.native_count = 5;
         req.native_first_text = "原生";
-        const auto plan = pipeline.Evaluate(req);
+        const auto plan = BuildInsertionPlan(jde, table, &aux, req);
         EXPECT(plan.insert_index == 0);
         EXPECT(!plan.placeholder_replaced);
         EXPECT(plan.items.size() == 3);
@@ -468,12 +488,12 @@ void TestPipelineRules() {
 
     // 5. Single-char mode on 4-code: filter multi-char words, keep native #1 at slot 0
     {
-        PipelineRequest req;
+        PlanRequest req;
         req.code = "cluh";
         req.single_char_mode = true;
         req.native_count = 5;
         req.native_first_text = "从上";
-        const auto plan = pipeline.Evaluate(req);
+        const auto plan = BuildInsertionPlan(jde, table, &aux, req);
         EXPECT(plan.insert_index == 1);
         EXPECT(plan.items.size() == 1);
         EXPECT(plan.items[0].text == "匆");
@@ -481,12 +501,12 @@ void TestPipelineRules() {
 
     // 6. 5-code aux filtering: filters both simple table and cached 4-code native pool
     {
-        PipelineRequest req;
+        PlanRequest req;
         req.code = "uiuic";
         req.native_count = 3;
         req.native_first_text = "实时";
         req.cached_native_words = {"实事", "时事", "市市"};
-        const auto plan = pipeline.Evaluate(req);
+        const auto plan = BuildInsertionPlan(jde, table, &aux, req);
         EXPECT(plan.aux_mode);
         EXPECT(plan.insert_index == 0);
         // "试试" (试->cg) and "实时" (时->rc) from code table + "时事" (时->rc) from native pool
@@ -499,18 +519,17 @@ void TestPipelineRules() {
 
 void TestShuangpinAbbreviatedSentenceBridge() {
     const Scheme jde = DefaultJdeScheme();
-    AliasEngine alias(jde);
 
     const auto mixed = [&](std::string_view code) {
-        return ExpandForFullPinyin(code, alias, true, 4, "o", true, true);
+        return ExpandForFullPinyin(code, jde, true, 4, "o", true, true);
     };
     const auto example = mixed("wojtilygbczi");
     EXPECT(example.mode == ExpansionMode::MixedSentence);
     EXPECT(example.syllables == "wo'j't'c'l'y'g'bao'zi");
     EXPECT(example.letters == "wojtclygbaozi");
-    EXPECT(ExpandForFullPinyin("wojtilygbczi", alias, true, 4, "o", false, true).letters
+    EXPECT(ExpandForFullPinyin("wojtilygbczi", jde, true, 4, "o", false, true).letters
            == "wojtchlygbaozi");
-    EXPECT(ExpandForFullPinyin("wojtilygbczi", alias).mode == ExpansionMode::InitialsSentence);
+    EXPECT(ExpandForFullPinyin("wojtilygbczi", jde).mode == ExpansionMode::InitialsSentence);
     EXPECT(mixed("wjtilygbz").letters == "wjtclygbz");
     EXPECT(mixed("wjtilygbczi").syllables == "w'j't'c'l'y'g'bao'zi");
     EXPECT(mixed("bzbczi").syllables == "b'z'bao'zi");
@@ -519,29 +538,29 @@ void TestShuangpinAbbreviatedSentenceBridge() {
     EXPECT(mixed("ksgeyihz").letters == "konggeyihou");
     EXPECT(mixed("uiuic").letters == "shishic");
     EXPECT(mixed("bz!bcz").mode == ExpansionMode::None);
-    EXPECT(ExpandForFullPinyin("bzbczi", alias, true, 4, "", true, true).mode
+    EXPECT(ExpandForFullPinyin("bzbczi", jde, true, 4, "", true, true).mode
            == ExpansionMode::InitialsSentence);
 
     // The third initial after o switches the entire query, including earlier keys.
     EXPECT(!HasInitialsPrefix("owj", "o") && HasInitialsPrefix("owjt", "o"));
-    EXPECT(ExpandForFullPinyin("o!", alias).mode == ExpansionMode::None);
-    EXPECT(ExpandForFullPinyin("ovu", alias).letters == "ovu");
-    const auto initials = ExpandForFullPinyin("ovui", alias);
+    EXPECT(ExpandForFullPinyin("o!", jde).mode == ExpansionMode::None);
+    EXPECT(ExpandForFullPinyin("ovu", jde).letters == "ovu");
+    const auto initials = ExpandForFullPinyin("ovui", jde);
     EXPECT(initials.mode == ExpansionMode::InitialsSentence);
     EXPECT(initials.syllables == "zh'sh'ch" && initials.letters == "zhshch");
-    EXPECT(ExpandForFullPinyin("owm", alias).letters == "owm");
-    EXPECT(ExpandForFullPinyin("owjyglz", alias).letters == "wjyglz");
-    EXPECT(ExpandForFullPinyin("ovyuma", alias).letters == "zhyshma");
-    EXPECT(ExpandForFullPinyin("obxo", alias).letters == "bxo");
-    EXPECT(ExpandForFullPinyin("ouiui", alias).letters == "shchshch");
-    EXPECT(ExpandForFullPinyin("ou", alias).letters == "ou");
-    EXPECT(ExpandForFullPinyin("o", alias).letters == "o");
-    EXPECT(ExpandForFullPinyin("oo", alias).letters == "oo");
-    EXPECT(ExpandForFullPinyin("wo", alias).letters == "wo");
-    EXPECT(ExpandForFullPinyin("o!a", alias).mode == ExpansionMode::None);
-    EXPECT(ExpandForFullPinyin("ksgeyih", alias).letters == "konggeyih");
-    EXPECT(ExpandForFullPinyin("ouui", alias, true, 4, "").letters == "oushi");
-    EXPECT(ExpandForFullPinyin("ksgeyih", alias, true, 4, "").syllables == "k's'g'e'y'ch'h");
+    EXPECT(ExpandForFullPinyin("owm", jde).letters == "owm");
+    EXPECT(ExpandForFullPinyin("owjyglz", jde).letters == "wjyglz");
+    EXPECT(ExpandForFullPinyin("ovyuma", jde).letters == "zhyshma");
+    EXPECT(ExpandForFullPinyin("obxo", jde).letters == "bxo");
+    EXPECT(ExpandForFullPinyin("ouiui", jde).letters == "shchshch");
+    EXPECT(ExpandForFullPinyin("ou", jde).letters == "ou");
+    EXPECT(ExpandForFullPinyin("o", jde).letters == "o");
+    EXPECT(ExpandForFullPinyin("oo", jde).letters == "oo");
+    EXPECT(ExpandForFullPinyin("wo", jde).letters == "wo");
+    EXPECT(ExpandForFullPinyin("o!a", jde).mode == ExpansionMode::None);
+    EXPECT(ExpandForFullPinyin("ksgeyih", jde).letters == "konggeyih");
+    EXPECT(ExpandForFullPinyin("ouui", jde, true, 4, "").letters == "oushi");
+    EXPECT(ExpandForFullPinyin("ksgeyih", jde, true, 4, "").syllables == "k's'g'e'y'ch'h");
     Scheme automatic = jde;
     std::istringstream legacy("initials_prefix=off\n");
     EXPECT(LoadSchemeOverrides(legacy, automatic) && automatic.initials_prefix.empty());
@@ -550,29 +569,29 @@ void TestShuangpinAbbreviatedSentenceBridge() {
 
     // Complete double-pinyin sequences -> FullSyllables
     {
-        const auto exp = ExpandForFullPinyin("uiui", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("uiui", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "shishi");
     }
     {
-        const auto exp = ExpandForFullPinyin("bkxo", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("bkxo", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "bingxiu");
     }
     {
-        const auto exp = ExpandForFullPinyin("cluh", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("cluh", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "congshang");
     }
     {
-        const auto exp = ExpandForFullPinyin("ksgeyihz", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("ksgeyihz", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "konggeyihou");
     }
 
     // 5-code aux query (uiui + c) -> stays FullSyllables so aux mode works
     {
-        const auto exp = ExpandForFullPinyin("uiuic", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("uiuic", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "shishic");
     }
@@ -580,42 +599,42 @@ void TestShuangpinAbbreviatedSentenceBridge() {
     // R1 regression: sh/ch/zh are valid Xiaohe syllables (sang/cang/zang) and must
     // follow deterministic raw-shuangpin grammar instead of heuristic passthrough.
     {
-        const auto exp = ExpandForFullPinyin("shui", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("shui", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "sangshi");
     }
     {
-        const auto exp = ExpandForFullPinyin("chui", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("chui", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "cangshi");
     }
     {
-        const auto exp = ExpandForFullPinyin("zhui", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("zhui", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "zangshi");
     }
     {
-        const auto exp = ExpandForFullPinyin("shjq", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("shjq", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "sangjiu");
     }
     {
         // sh/ch/zh-prefixed 5-code aux queries
-        const auto exp_s = ExpandForFullPinyin("shuic", alias, true, 4);
+        const auto exp_s = ExpandForFullPinyin("shuic", jde, true, 4);
         EXPECT(exp_s.mode == ExpansionMode::FullSyllables);
         EXPECT(exp_s.letters == "sangshic");
 
-        const auto exp_c = ExpandForFullPinyin("chuic", alias, true, 4);
+        const auto exp_c = ExpandForFullPinyin("chuic", jde, true, 4);
         EXPECT(exp_c.mode == ExpansionMode::FullSyllables);
         EXPECT(exp_c.letters == "cangshic");
 
-        const auto exp_z = ExpandForFullPinyin("zhuic", alias, true, 4);
+        const auto exp_z = ExpandForFullPinyin("zhuic", jde, true, 4);
         EXPECT(exp_z.mode == ExpansionMode::FullSyllables);
         EXPECT(exp_z.letters == "zangshic");
     }
     {
         // 3-key valid prefix "shi" (sh=sang + trailing initial i=ch) stays monotonic
-        const auto exp = ExpandForFullPinyin("shi", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("shi", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::FullSyllables);
         EXPECT(exp.letters == "sangch");
     }
@@ -623,25 +642,25 @@ void TestShuangpinAbbreviatedSentenceBridge() {
     // Full-pinyin abbreviated sentences (简句)!
     {
         // "wjyglz" (我举一个例子): "yg" is not a valid Xiaohe pair -> InitialsSentence
-        const auto exp = ExpandForFullPinyin("wjyglz", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("wjyglz", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::InitialsSentence);
         EXPECT(exp.letters == "wjyglz");
     }
     {
         // "vyuma" (这有什么啊): odd 5-key with invalid pair "um" -> zh'y'sh'm'a
-        const auto exp = ExpandForFullPinyin("vyuma", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("vyuma", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::InitialsSentence);
         EXPECT(exp.letters == "zhyshma");
     }
     {
         // "nvuzmla" (你这什么啦): odd 7-key -> n'zh'sh'z'm'l'a
-        const auto exp = ExpandForFullPinyin("nvuzmla", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("nvuzmla", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::InitialsSentence);
         EXPECT(exp.letters == "nzhshzmla");
     }
     {
         // "bzd" (不知道): invalid pair "bz" -> b'z'd
-        const auto exp = ExpandForFullPinyin("bzd", alias, true, 4);
+        const auto exp = ExpandForFullPinyin("bzd", jde, true, 4);
         EXPECT(exp.mode == ExpansionMode::InitialsSentence);
         EXPECT(exp.letters == "bzd");
     }
@@ -673,7 +692,7 @@ void TestSchemeOverrides() {
 
 int main() {
     TestUtf8Helpers();
-    TestAliasEngine();
+    TestAliasRules();
     TestCodeTableAndAliasExcludesAbbreviated();
     TestShortCache();
     TestProfileImport();
@@ -681,7 +700,8 @@ int main() {
     TestRawFormats();
     TestFourLetterRanges();
     TestDictionaryFiles();
-    TestPipelineRules();
+    TestBridgeOverride();
+    TestInsertionPlan();
     TestShuangpinAbbreviatedSentenceBridge();
     TestSchemeOverrides();
     std::cout << "All core tests passed (" << g_passed << " assertions).\n";

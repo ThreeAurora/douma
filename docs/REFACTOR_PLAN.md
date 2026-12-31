@@ -52,14 +52,14 @@
 
 ### P2：压平 `src/core` 候选计算链（减少对象构造、拷贝与跨文件跳转）
 
-- [ ] **`AliasEngine` 函数化**：将 `src/core/alias_rule.{h,cpp}` 改为接收 `const Scheme&` 的自由函数（`MapPairSecond`、`MapFullCode`、`ExpandVariants`），消除 `pipeline`/`session`/`host_runtime` 的重复 `vector<PairAlias>` 拷贝，同时避免对临时 `Scheme`（如 `native_pinyin.cpp`）产生悬空引用。
-- [ ] **合并 `pipeline.{h,cpp}` 到 `engine.{h,cpp}`**：
+- [x] **`AliasEngine` 函数化**：将 `src/core/alias_rule.{h,cpp}` 改为接收 `const Scheme&` 的自由函数（`MapPairSecond`、`MapFullCode`、`ExpandVariants`），消除 `pipeline`/`session`/`host_runtime` 的重复 `vector<PairAlias>` 拷贝，同时避免对临时 `Scheme`（如 `native_pinyin.cpp`）产生悬空引用。
+- [x] **合并 `pipeline.{h,cpp}` 到 `engine.{h,cpp}`**：
   - 删除有状态的 `CandidatePipeline` 类；
   - 在 `engine.{h,cpp}` 保留清晰的两阶段纯计算入口：`BuildInsertionPlan(...)` 与 `MergeCandidates(...)`，以及常规入口 `Engine::Compose(...)`；
   - 保留 `CodeTable::MatchViews()` 的零拷贝视图借用优化，确保不引入额外字符串分配；
   - 将 `full_pinyin_bridge` 运行时覆写作为查询参数，消除 `service_hook.cpp` 每次回调拷贝整份 `Scheme`；
   - 同步更新 `service_hook.cpp` 与 `tests/core_tests.cpp`。
-- [ ] **验证门禁**：全套 `ctest` 通过 + `compose_diff` 与 P0 黄金基线逐字节一致 + `compose_bench`/`lookup_bench` 无性能回退 + Windows 交叉编译通过。
+- [x] **验证门禁**：全套 `ctest` 通过 + `compose_diff` 与 P0 黄金基线逐字节一致 + `compose_bench`/`lookup_bench` 无性能回退 + Windows 交叉编译通过。
 
 ### P3：整理词表文件归属、配置来源与低风险重复代码
 

@@ -1,8 +1,13 @@
 #include "core/engine.h"
 
+#include "common/utf8.h"
+#include "core/shuangpin.h"
+
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace douma::core {
 
@@ -10,16 +15,125 @@ namespace {
 bool IsPlain(const Snapshot& snapshot, std::size_t i) {
     return i >= snapshot.kinds.size() || snapshot.kinds[i] == NativeKind::Plain;
 }
+
+std::size_t ComputeLimit(const Scheme& scheme, const PlanRequest& request) {
+    if (scheme.max_candidates == 0) return 0;
+    if (scheme.short_code_max_len > 0 && request.code.size() <= scheme.short_code_max_len) {
+        return std::min(scheme.max_candidates, scheme.short_code_limit);
+    }
+    // Pagination and host-side clipping handle long codes.
+    return std::numeric_limits<std::size_t>::max();
+}
+
+bool IsPlaceholderExempt(const Scheme& scheme, std::string_view code) {
+    return std::find(scheme.placeholder_exempt_codes.begin(),
+                     scheme.placeholder_exempt_codes.end(),
+                     code) != scheme.placeholder_exempt_codes.end();
+}
+
 }  // namespace
+
+InsertionPlan BuildInsertionPlan(const Scheme& scheme, const CodeTable& table,
+                                 const AuxTable* aux_table, const PlanRequest& request) {
+    InsertionPlan plan;
+    if (request.code.empty()) {
+        return plan;
+    }
+
+    const std::size_t limit = ComputeLimit(scheme, request);
+    if (limit == 0) {
+        return plan;
+    }
+
+    // In an explicit sentence the fifth key is another initial, not an auxiliary key.
+    const bool bridge = request.full_pinyin_bridge.value_or(scheme.full_pinyin_bridge);
+    const bool initials = bridge &&
+                          HasInitialsPrefix(request.code, scheme.initials_prefix);
+    const bool aux = IsAuxiliaryQuery(request.code, scheme, bridge);
+    const bool single = request.single_char_mode &&
+                        request.code.size() == scheme.single_char_code_len;
+    // Borrow from the immutable table until each accepted item is copied into the plan.
+    std::string_view base = request.code;
+    if (aux) base.remove_suffix(1);
+    const auto budget = aux || single ? table.size() : limit;
+    const auto words = table.MatchViews(base, budget, initials ? nullptr : &scheme,
+                                        scheme.alias_exclude_abbreviated);
+    std::vector<CandidateItem> matches;
+    matches.reserve(aux || single ? std::min<std::size_t>(words.size(), 16) : words.size());
+    std::unordered_set<std::string> seen;
+    auto add = [&](std::string_view text, std::uint8_t source, std::uint32_t rank) {
+        const auto length = common::Utf8CharLength(text);
+        if (text.empty() || (aux && length != scheme.aux_word_char_len) ||
+            (single && source <= 1 && length > 1)) return;
+        // Auxiliary matches can come from both the table and the native list.
+        if (aux) {
+            constexpr std::size_t small = 16;
+            if (matches.size() < small) {
+                for (const auto& item : matches) if (item.text == text) return;
+            } else {
+                if (seen.empty()) {
+                    for (const auto& item : matches) seen.insert(item.text);
+                }
+                if (!seen.emplace(text).second) return;
+            }
+        }
+        matches.push_back({std::string(text), source, static_cast<std::uint16_t>(length), rank});
+    };
+    if (!aux) {
+        for (const auto& word : words) add(word, 0, 0);
+    } else {
+        const char key = request.code.back();
+        if (aux_table && aux_table->loaded()) {
+            for (const auto& word : words)
+                if (aux_table->WordHasAux(word, key)) add(word, 0, 0);
+            std::uint32_t rank = 1000;
+            for (const auto& word : request.cached_native_words)
+                if (aux_table->WordHasAux(word, key)) add(word, 2, rank++);
+        }
+        plan.aux_mode = !matches.empty();
+    }
+    if (matches.empty()) return plan;
+
+    const bool placeholder_first =
+        !scheme.placeholder_token.empty() &&
+        matches.front().text == scheme.placeholder_token &&
+        request.code.size() == scheme.placeholder_code_len &&
+        !IsPlaceholderExempt(scheme, request.code);
+
+    const bool single_char_yield =
+        request.single_char_mode &&
+        scheme.single_char_keep_native_first &&
+        request.code.size() == scheme.single_char_code_len;
+
+    // In sentence mode the IME has the surrounding text. A fixed dictionary
+    // order must not displace its contextual choice. Keep explicit shortcuts,
+    // auxiliary filtering and literal symbol groups usable as before.
+    const bool sentence = bridge && !aux &&
+                          !IsPlaceholderExempt(scheme, request.code) &&
+                          (initials || request.code.size() >= 4);
+    if (placeholder_first && !request.native_known) {
+        plan.placeholder_deferred = true;
+    } else if (request.native_count != 0 && !request.native_first_text.empty() &&
+               (placeholder_first || single_char_yield || sentence)) {
+        plan.insert_index = 1;
+        if (placeholder_first) {
+            matches.erase(matches.begin());
+            plan.placeholder_replaced = true;
+        }
+    }
+
+    if (matches.size() > limit) matches.resize(limit);
+    plan.items = std::move(matches);
+    return plan;
+}
 
 std::vector<Choice> Engine::Compose(const Query& query) const {
     static const std::vector<std::string> kUnknown;
     const auto& current = query.current;
     const bool known = current.state == NativeState::Ready;
     const auto& native = known ? current.words : kUnknown;
-    PipelineRequest request;
+    PlanRequest request;
     request.code = current.code;
-    request.page_size = query.page_size;
     request.single_char_mode = query.single_char_mode;
     request.native_known = known;
     request.native_count = native.size();
@@ -35,8 +149,8 @@ std::vector<Choice> Engine::Compose(const Query& query) const {
         for (std::size_t i = 0; i < base.words.size(); ++i)
             if (IsPlain(base, i)) request.cached_native_words.push_back(base.words[i]);
     }
-    const CandidatePipeline pipeline(scheme_, table_, &aux_);
-    return MergeCandidates(current, pipeline.Evaluate(request), query.page_size);
+    auto plan = BuildInsertionPlan(scheme_, table_, &aux_, request);
+    return MergeCandidates(current, std::move(plan), query.page_size);
 }
 
 std::vector<Choice> MergeCandidates(const Snapshot& current, InsertionPlan plan,

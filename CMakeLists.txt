@@ -12,7 +12,6 @@ add_library(douma_core STATIC
     src/core/packed_table.cpp
     src/core/profile.cpp
     src/core/profile_library.cpp
-    src/core/pipeline.cpp
     src/core/scheme.cpp
     src/core/session.cpp
     src/core/shuangpin.cpp)
