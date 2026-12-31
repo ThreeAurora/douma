@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <filesystem>
 #include <istream>
 #include <string>
@@ -10,12 +9,11 @@
 namespace douma::core {
 
 // Auxiliary code table (aux1.tsv): maps a Unicode character to its auxiliary
-// code letters (e.g. "试\tc..."). Pure standard C++20 with hot-reload support.
+// code letters (e.g. "试\tc...").
 class AuxTable {
 public:
     bool Load(const std::filesystem::path& path);
     bool LoadFromStream(std::istream& input);
-    bool ReloadIfChanged(const std::filesystem::path& path);
 
     bool loaded() const { return loaded_; }
     std::size_t size() const { return map_.size(); }
@@ -26,8 +24,6 @@ public:
 private:
     std::unordered_map<char32_t, std::string> map_;
     bool loaded_ = false;
-    std::filesystem::file_time_type last_write_time_{};
-    std::uintmax_t last_file_size_ = 0;
 };
 
 }  // namespace douma::core

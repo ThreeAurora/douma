@@ -342,39 +342,6 @@ void TestDictionaryFiles() {
     EXPECT(fs::create_directory(dir));
     TestTableCache(dir);
     const auto path = dir / "table.txt";
-    CodeTable table;
-    EXPECT(!table.NeedsReload(path));
-    std::ofstream(path) << "a\t甲\n";
-    EXPECT(table.NeedsReload(path));
-    EXPECT(table.ReloadIfChanged(path));
-    EXPECT(!table.NeedsReload(path));
-    std::ofstream(path, std::ios::app) << "b\t乙\n";
-    EXPECT(table.NeedsReload(path));
-    EXPECT(table.size() == 1);
-    EXPECT(table.ReloadIfChanged(path) && table.size() == 2);
-    EXPECT(!table.NeedsReload(path));
-    EXPECT(fs::remove(path));
-    EXPECT(!table.NeedsReload(path) && table.ReloadIfChanged(path));
-
-    // DBIX v1, one base record, one entry and a shared one-byte string.
-    UnifiedIndex index;
-    EXPECT(index.size() == 0);
-    const auto db = dir / "index.bin";
-    std::string bytes(89, '\0');
-    bytes.replace(0, 4, "DBIX");
-    bytes[4] = bytes[8] = bytes[12] = bytes[16] = 1;
-    bytes[20] = 40;
-    bytes[24] = 56;
-    bytes[28] = 88;
-    bytes[44] = bytes[52] = bytes[60] = bytes[62] = 1;
-    bytes[88] = 'a';
-    std::ofstream(db, std::ios::binary) << bytes;
-    EXPECT(index.Load(db) && index.size() == 1);
-    EXPECT(index.Lookup("a").size() == 1);
-    bytes[28] = 87;
-    std::ofstream(db, std::ios::binary) << bytes;
-    EXPECT(!index.Load(db) && index.size() == 0);
-    EXPECT(fs::remove(db));
     const auto rules = dir / "scheme.ini";
     const auto edits = dir / "custom_entries.txt";
     std::ofstream(rules) << "scheme_preset = empty\n";
@@ -431,7 +398,23 @@ void TestPipelineRules() {
     EXPECT(aux.LoadFromStream(aux_ss));
 
     const Scheme jde = DefaultJdeScheme();
-    CandidatePipeline pipeline(jde, table, &aux, nullptr);
+    CandidatePipeline pipeline(jde, table, &aux);
+
+    // A positive cap limits short codes only, regardless of native page space.
+    {
+        Scheme scheme = jde;
+        scheme.max_candidates = 1;
+        CandidatePipeline limited(scheme, table, &aux);
+        PipelineRequest req;
+        req.native_count = 1;
+        req.page_size = 2;
+        req.code = "ab";
+        EXPECT(limited.Evaluate(req).items.size() == 1);
+        req.code = "ofyu";
+        EXPECT(limited.Evaluate(req).items.size() == 2);
+        scheme.max_candidates = 0;
+        EXPECT(limited.Evaluate(req).items.empty());
+    }
 
     // 1. Placeholder rule on 4-code non-exempt with native candidate
     {

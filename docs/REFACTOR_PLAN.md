@@ -44,11 +44,11 @@
 
 ### P1：删除未接入生产的死抽象与旧重载接口
 
-- [ ] 删除 `platforms/windows/session_coordinator.{h,cpp}` 及 `CMakeLists.txt`、`tests/windows_adapter_tests.cpp` 中对应条目。
-- [ ] 删除 `src/core/unified_index.{h,cpp}` 及其在 `Engine` / `CandidatePipeline` / `CMakeLists.txt` / `tests/core_tests.cpp` 中的依赖与 DBIX 分支。
-- [ ] 删除零生产调用的旧热重载接口：`CodeTable::ReloadIfChanged` / `NeedsReload`、`AuxTable::ReloadIfChanged`、`LoadSchemeOverridesFile`，以及不再使用的 `last_write_time_` / `last_file_size_` 成员。
-- [ ] 审查并清理 `CandidatePipeline::ComputeLimit` 中仅测试使用、生产入口均为 `expanded = true` 的固定窗口死分支（保留 `short_code_limit` 与 `max_candidates == 0` 语义）。
-- [ ] **验证门禁**：全套 `ctest` 通过 + `compose_diff` 与 P0 黄金基线逐字节一致 + Windows 交叉编译通过。
+- [x] 删除 `platforms/windows/session_coordinator.{h,cpp}` 及 `CMakeLists.txt`、`tests/windows_adapter_tests.cpp` 中对应条目。
+- [x] 删除 `src/core/unified_index.{h,cpp}` 及其在 `Engine` / `CandidatePipeline` / `CMakeLists.txt` / `tests/core_tests.cpp` 中的依赖与 DBIX 分支。
+- [x] 删除零生产调用的旧热重载接口：`CodeTable::ReloadIfChanged` / `NeedsReload`、`AuxTable::ReloadIfChanged`、`LoadSchemeOverridesFile`，以及不再使用的 `last_write_time_` / `last_file_size_` 成员。
+- [x] 审查并清理 `CandidatePipeline::ComputeLimit` 中仅测试使用、生产入口均为 `expanded = true` 的固定窗口死分支（保留 `short_code_limit` 与 `max_candidates == 0` 语义）。
+- [x] **验证门禁**：全套 `ctest` 通过 + `compose_diff` 与 P0 黄金基线逐字节一致 + Windows 交叉编译通过。
 
 ### P2：压平 `src/core` 候选计算链（减少对象构造、拷贝与跨文件跳转）
 

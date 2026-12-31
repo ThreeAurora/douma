@@ -1,5 +1,4 @@
 #include "input_adapter.h"
-#include "session_coordinator.h"
 #include "host/doubao_profile.h"
 
 #include "host/table_selection.h"
@@ -9,8 +8,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
-#include <thread>
-#include <vector>
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << __LINE__ << ": " #expr "\n"; std::exit(1); } } while (0)
 
@@ -156,70 +153,6 @@ int main() {
     const auto unreadable = host.Composition("a");
     CHECK(host.Unavailable(unreadable) && !host.Candidates(unreadable, {"迟到"}));
     CHECK(host.Page().native == NativeState::Unavailable && host.Page().total == 3);
-
-    // SessionCoordinator: single-owner cross-thread safety, Chinese/English mode,
-    // focus blur, hot reload, and privacy-safe diagnostics.
-    douma::windows::SessionCoordinator coord(engine, 3);
-    std::vector<douma::windows::DiagnosticEvent> events;
-    coord.SetDiagnosticSink([&](const douma::windows::DiagnosticEvent& ev) {
-        events.push_back(ev);
-    });
-
-    coord.Focus({100, 200, 1});
-    auto u1 = coord.Composition("xo");
-    CHECK(u1.request_id != 0 && u1.host_code == "xq");
-    CHECK(coord.ApplyNative(u1.request_id, {"小", "修"}));
-    CHECK(coord.Page().items.at(0).text == "修");
-
-    // Switching to English mode cancels active composition and ignores new input.
-    coord.SetChineseMode(false);
-    CHECK(!coord.ChineseMode());
-    CHECK(coord.Page().total == 0);
-    auto eng_u = coord.Composition("a");
-    CHECK(eng_u.request_id == 0 && eng_u.host_code.empty());
-    CHECK(!coord.ApplyNative(u1.request_id, {"迟到"}));
-    coord.SetChineseMode(true);
-    CHECK(coord.ChineseMode());
-
-    // Blur invalidates active composition.
-    auto u2 = coord.Composition("a");
-    CHECK(u2.request_id != 0);
-    coord.Blur();
-    CHECK(!coord.ApplyNative(u2.request_id, {"迟到"}));
-    CHECK(coord.Composition("a").request_id == 0);
-
-    // Hot reload replaces engine and rejects null engine safely.
-    coord.Focus({100, 200, 2});
-    CHECK(!coord.ReloadEngine(nullptr));
-    CodeTable table2;
-    std::istringstream data2("a\t新词\n");
-    CHECK(table2.LoadFromStream(data2));
-    auto engine2 = std::make_shared<Engine>(std::move(table2));
-    CHECK(coord.ReloadEngine(engine2));
-    auto u3 = coord.Composition("a");
-    CHECK(u3.request_id != 0);
-    CHECK(coord.ApplyNative(u3.request_id, {"原生"}));
-    CHECK(coord.Page().items.at(0).text == "新词");
-
-    // Cross-thread concurrent client/service stress test (no races, stale rejected).
-    std::thread client([&] {
-        for (int i = 0; i < 50; ++i) {
-            auto u = coord.Composition(i % 2 == 0 ? "a" : "xo");
-            (void)coord.Shortcut(u.page.revision, ' ');
-        }
-    });
-    std::thread service([&] {
-        for (int i = 0; i < 50; ++i) {
-            auto p = coord.Page();
-            (void)coord.ApplyNative(static_cast<std::uint64_t>(i + 10000), {"原生"});
-            (void)p;
-        }
-    });
-    client.join();
-    service.join();
-
-    // Diagnostics captured events without storing any text fields.
-    CHECK(!events.empty());
 
     // Mixing fields from different Doubao builds must never select a profile.
     using douma::windows::host::MatchExactDoubaoPe;

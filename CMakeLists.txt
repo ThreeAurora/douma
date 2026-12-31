@@ -15,8 +15,7 @@ add_library(douma_core STATIC
     src/core/pipeline.cpp
     src/core/scheme.cpp
     src/core/session.cpp
-    src/core/shuangpin.cpp
-    src/core/unified_index.cpp)
+    src/core/shuangpin.cpp)
 add_library(douma::core ALIAS douma_core)
 target_include_directories(douma_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(douma_core PUBLIC cxx_std_20)
@@ -32,7 +31,6 @@ option(DOUMA_WINDOWS_ADAPTER "Build the Windows input adapter" ${WIN32})
 if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR))
     add_library(douma_windows STATIC
         platforms/windows/input_adapter.cpp
-        platforms/windows/session_coordinator.cpp
         platforms/windows/host/keyboard_state.cpp
         platforms/windows/host/hook_logic.cpp
         platforms/windows/host/table_selection.cpp)

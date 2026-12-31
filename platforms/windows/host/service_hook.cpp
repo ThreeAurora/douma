@@ -246,13 +246,10 @@ void InjectDoumaCandidates(void* ranked_result) {
         req.native_first_text = native_words.front();
     }
     req.cached_native_words = std::move(cached_native);
-    // The native list can span several pages. Keep the short-code limit, but
-    // let MergeCandidates move overflow (e.g. ⑨ and ⑩) past the native first word.
-    req.expanded = true;
 
     auto scheme = data->scheme;
     scheme.full_pinyin_bridge = bridge;
-    const CandidatePipeline pipeline(scheme, data->table, &data->aux, nullptr);
+    const CandidatePipeline pipeline(scheme, data->table, &data->aux);
     auto plan = pipeline.Evaluate(req);
     // A personal table can have arbitrarily many words at one code. Respect
     // the same native list bound when adding entries as when reading them.

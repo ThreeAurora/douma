@@ -18,7 +18,6 @@ std::vector<Choice> Engine::Compose(const Query& query) const {
     const bool known = current.state == NativeState::Ready;
     const auto& native = known ? current.words : kUnknown;
     PipelineRequest request;
-    request.expanded = true;
     request.code = current.code;
     request.page_size = query.page_size;
     request.single_char_mode = query.single_char_mode;
@@ -36,7 +35,7 @@ std::vector<Choice> Engine::Compose(const Query& query) const {
         for (std::size_t i = 0; i < base.words.size(); ++i)
             if (IsPlain(base, i)) request.cached_native_words.push_back(base.words[i]);
     }
-    const CandidatePipeline pipeline(scheme_, table_, &aux_, &index_);
+    const CandidatePipeline pipeline(scheme_, table_, &aux_);
     return MergeCandidates(current, pipeline.Evaluate(request), query.page_size);
 }
 

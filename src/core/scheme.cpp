@@ -4,7 +4,6 @@
 #include "common/utf8.h"
 
 #include <charconv>
-#include <fstream>
 #include <sstream>
 
 namespace douma::core {
@@ -214,14 +213,6 @@ bool LoadSchemeOverrides(std::istream& input, Scheme& scheme) {
         }
     }
     return input.eof() && !input.bad();
-}
-
-bool LoadSchemeOverridesFile(const std::filesystem::path& path, Scheme& scheme) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return false;
-    }
-    return LoadSchemeOverrides(input, scheme);
 }
 
 }  // namespace douma::core

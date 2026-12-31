@@ -52,10 +52,9 @@ std::vector<Choice> MergeCandidates(const Snapshot& current, InsertionPlan plan,
 // Own the dictionaries by value. Publish a fresh engine when reloading.
 class Engine {
 public:
-    explicit Engine(CodeTable table, AuxTable aux = {}, Scheme scheme = DefaultJdeScheme(),
-                    UnifiedIndex index = {})
+    explicit Engine(CodeTable table, AuxTable aux = {}, Scheme scheme = DefaultJdeScheme())
         : table_(std::move(table)), aux_(std::move(aux)),
-          scheme_(std::move(scheme)), index_(std::move(index)) {}
+          scheme_(std::move(scheme)) {}
 
     const Scheme& scheme() const { return scheme_; }
     std::vector<Choice> Compose(const Query& query) const;
@@ -64,7 +63,6 @@ private:
     CodeTable table_;
     AuxTable aux_;
     Scheme scheme_;
-    UnifiedIndex index_;
 };
 
 }  // namespace douma::core

@@ -4,7 +4,6 @@
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/scheme.h"
-#include "core/unified_index.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -27,8 +26,6 @@ struct PipelineRequest {
     std::size_t native_count = 0;
     std::string native_first_text;
     std::vector<std::string> cached_native_words;
-    // Hosts inserting into a fixed native window use the compact plan by default.
-    bool expanded = false;
     // False while the native list is pending or unreadable. An empty known list
     // differs from an unknown one: only the former keeps the placeholder as text.
     bool native_known = true;
@@ -48,8 +45,7 @@ struct InsertionPlan {
 class CandidatePipeline {
 public:
     CandidatePipeline(const Scheme& scheme, const CodeTable& table,
-                      const AuxTable* aux = nullptr,
-                      const UnifiedIndex* unified = nullptr);
+                      const AuxTable* aux = nullptr);
 
     InsertionPlan Evaluate(const PipelineRequest& request) const;
 
@@ -62,7 +58,6 @@ private:
     const Scheme& scheme_;
     const CodeTable& table_;
     const AuxTable* aux_ = nullptr;
-    const UnifiedIndex* unified_ = nullptr;
     AliasEngine aliases_;
 };
 

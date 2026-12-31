@@ -9,25 +9,16 @@
 
 namespace douma::core {
 CandidatePipeline::CandidatePipeline(const Scheme& scheme, const CodeTable& table,
-                                     const AuxTable* aux, const UnifiedIndex* unified)
-    : scheme_(scheme), table_(table), aux_(aux), unified_(unified), aliases_(scheme) {}
+                                     const AuxTable* aux)
+    : scheme_(scheme), table_(table), aux_(aux), aliases_(scheme) {}
 
 std::size_t CandidatePipeline::ComputeLimit(const PipelineRequest& request) const {
-    std::size_t limit = scheme_.max_candidates;
+    if (scheme_.max_candidates == 0) return 0;
     if (scheme_.short_code_max_len > 0 && request.code.size() <= scheme_.short_code_max_len) {
-        limit = std::min(limit, scheme_.short_code_limit);
+        return std::min(scheme_.max_candidates, scheme_.short_code_limit);
     }
-    if (request.expanded && limit != 0) {
-        // Short-code limits are a scheme rule, independent of the display page.
-        return request.code.size() <= scheme_.short_code_max_len
-                   ? limit : std::numeric_limits<std::size_t>::max();
-    }
-    const std::size_t effective_page =
-        (request.page_size == 0 || request.page_size > 64) ? 9 : request.page_size;
-    if (effective_page > 1 && request.native_count != 0) {
-        limit = std::min(limit, effective_page - 1);
-    }
-    return limit;
+    // Pagination and host-side clipping handle long codes.
+    return std::numeric_limits<std::size_t>::max();
 }
 
 bool CandidatePipeline::IsPlaceholderExempt(std::string_view code) const {
@@ -67,8 +58,7 @@ InsertionPlan CandidatePipeline::Evaluate(const PipelineRequest& request) const 
         const auto length = common::Utf8CharLength(text);
         if (text.empty() || (aux && length != scheme_.aux_word_char_len) ||
             (single && source <= 1 && length > 1)) return;
-        // Normal matches are already unique. Auxiliary mode merges several
-        // independent sources, including temporary UnifiedIndex results.
+        // Auxiliary matches can come from both the table and the native list.
         if (aux) {
             constexpr std::size_t small = 16;
             if (matches.size() < small) {
@@ -89,21 +79,6 @@ InsertionPlan CandidatePipeline::Evaluate(const PipelineRequest& request) const 
         if (aux_ && aux_->loaded()) {
             for (const auto& word : words)
                 if (aux_->WordHasAux(word, key)) add(word, 0, 0);
-        }
-        if (unified_ && unified_->loaded() && key >= 'a' && key <= 'z') {
-            const auto bit = 1u << (key - 'a');
-            const auto entries = unified_->Lookup(aliases_.MapFullCode(base));
-            std::unordered_set<std::string_view> allowed;
-            for (const auto& e : entries)
-                if (e.char_len == scheme_.aux_word_char_len && (e.aux_mask & bit))
-                    allowed.insert(e.word);
-            for (const auto& word : words)
-                if (allowed.count(word)) add(word, 0, 0);
-            for (const auto& e : entries)
-                if (e.char_len == scheme_.aux_word_char_len && (e.aux_mask & bit))
-                    add(e.word, e.source, e.rank);
-        }
-        if (aux_ && aux_->loaded()) {
             std::uint32_t rank = 1000;
             for (const auto& word : request.cached_native_words)
                 if (aux_->WordHasAux(word, key)) add(word, 2, rank++);

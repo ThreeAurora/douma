@@ -37,7 +37,7 @@ struct ImportReport {
 };
 
 // Pure table dictionary (Fcitx5 TableBasedDictionary-inspired):
-// handles parsing, prefix/exact lookup, and file modification hot-reload.
+// handles parsing and prefix/exact lookup.
 class CodeTable {
 public:
     bool Load(const std::filesystem::path& path);
@@ -48,8 +48,6 @@ public:
     // Legacy rows replace a group. code=N,word inserts or moves a word;
     // -code word hides one. Invalid rows reject the entire edit.
     bool ApplyOverrides(std::istream& input);
-    bool ReloadIfChanged(const std::filesystem::path& path);
-    bool NeedsReload(const std::filesystem::path& path) const;
 
     bool loaded() const { return loaded_; }
     std::size_t size() const;
@@ -78,8 +76,6 @@ private:
     std::shared_ptr<const PackedTable> data_;
     std::shared_ptr<const PersonalTable> personal_;
     bool loaded_ = false;
-    std::filesystem::file_time_type last_write_time_{};
-    std::uintmax_t last_file_size_ = 0;
 };
 
 }  // namespace douma::core
