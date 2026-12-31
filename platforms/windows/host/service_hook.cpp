@@ -294,10 +294,15 @@ void InjectDoumaCandidates(void* ranked_result) {
             template_cand = two_character;
         }
     }
+    // A short one-key group is a contiguous prefix: no native-first slot or
+    // page overflow can interleave it. Doubao adds its badge only to phrases.
+    const bool one_key_prefix = raw.size() == 1 && plan.insert_index == 0 &&
+                                plan.items.size() < req.page_size;
+    const auto prefix_size = one_key_prefix ? plan.items.size() : 0;
     auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
 
     // Move matching native objects with their metadata intact, before any insert
-    // can reallocate the host vector. Leave the unread tail completely untouched.
+    // can reallocate the host vector.
     std::array<void*, 32> ordered{};
     std::size_t count = 0;
     for (const auto& item : choices) {
@@ -307,6 +312,18 @@ void InjectDoumaCandidates(void* ranked_result) {
     }
     if (count != req.native_count) return;
     if (count) std::copy_n(ordered.begin(), count, begin);
+
+    // The promoted matches now occupy the first native slots. Keep those
+    // host-owned objects at the end and insert marked phrases in their place.
+    std::size_t promoted = 0;
+    for (std::size_t i = 0; i < prefix_size; ++i) {
+        if (choices[i].native_index) {
+            choices[i].native_index.reset();
+            ++promoted;
+        }
+    }
+    if (promoted) std::rotate(begin, begin + promoted, begin + native_count);
+
     std::uint32_t insert_pos = 0;
     std::uint64_t inserted = 0;
     for (const auto& item : choices) {
