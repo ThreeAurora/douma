@@ -1,169 +1,160 @@
 #include "host_runtime.h"
 #include "app_icon.h"
-#include "core/profile_library.h"
-#include <commdlg.h>
-#include <sstream>
+#include "table_selection.h"
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <shellapi.h>
 
 namespace {
-using namespace douma::core;
 namespace fs = std::filesystem;
-using douma::windows::host::HostRuntime;
+using namespace douma::windows::host;
 
-std::wstring Wide(std::string_view bytes) {
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), bytes.size(), nullptr, 0);
-    std::wstring value(n, 0);
-    if (n) MultiByteToWideChar(CP_UTF8, 0, bytes.data(), bytes.size(), value.data(), n);
-    return value;
+constexpr int kTable = 301;
+constexpr int kAux = 302;
+constexpr int kRefresh = 303;
+
+constexpr int kOpenFolder = 401;
+constexpr int kSettings = 402;
+constexpr COLORREF kInk = RGB(30, 41, 59);
+constexpr COLORREF kBlue = RGB(27, 91, 197);
+constexpr COLORREF kBorder = RGB(205, 214, 226);
+
+// Keep native controls for keyboard navigation, screen readers and the popup list.
+// Only the closed face, action buttons and key labels need a custom surface.
+LRESULT CALLBACK Surface(HWND control, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(control, Surface, id);
+    if (msg == WM_MOUSEMOVE) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, control, 0};
+        TrackMouseEvent(&track);
+    }
+    if (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE || msg == WM_SETFOCUS || msg == WM_KILLFOCUS ||
+        msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == CB_SETCURSEL || msg == BM_SETSTATE) {
+        InvalidateRect(control, nullptr, FALSE);
+    }
+    if (msg != WM_PAINT && msg != WM_PRINTCLIENT) return DefSubclassProc(control, msg, wp, lp);
+
+    PAINTSTRUCT paint{};
+    HDC dc = msg == WM_PAINT ? BeginPaint(control, &paint) : reinterpret_cast<HDC>(wp);
+    const int saved = SaveDC(dc);
+    RECT rect{};
+    GetClientRect(control, &rect);
+    const int unit = (rect.bottom + 5) / 10;
+    const bool combo = id == kTable || id == kAux;
+    const bool key = id >= 420;
+    const bool primary = id == kRefresh || id == kSettings;
+    const bool focused = GetFocus() == control;
+    POINT mouse{};
+    GetCursorPos(&mouse);
+    ScreenToClient(control, &mouse);
+    const bool hover = !key && PtInRect(&rect, mouse);
+    const bool pressed = primary && (SendMessageW(control, BM_GETSTATE, 0, 0) & BST_PUSHED);
+    COLORREF fill = RGB(255, 255, 255);
+    if (key) fill = RGB(242, 246, 251);
+    else if (hover) fill = RGB(244, 248, 255);
+    if (primary) fill = pressed ? RGB(16, 61, 142) : hover ? RGB(17, 74, 173) : kBlue;
+    const auto line = focused || hover ? kBlue : kBorder;
+    FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    SelectObject(dc, GetStockObject(DC_BRUSH));
+    SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCBrushColor(dc, fill);
+    SetDCPenColor(dc, primary || key ? fill : line);
+    Rectangle(dc, 0, 0, rect.right, rect.bottom);
+    if (focused && primary) {
+        RECT focus = rect;
+        InflateRect(&focus, -unit, -unit);
+        DrawFocusRect(dc, &focus);
+    }
+    wchar_t label[512]{};
+    GetWindowTextW(control, label, 512);
+    SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0)));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, primary ? RGB(255, 255, 255) : kInk);
+    if (combo) {
+        const int x = rect.right - 5 * unit;
+        const int y = rect.bottom / 2;
+        SetDCPenColor(dc, focused ? kBlue : kInk);
+        MoveToEx(dc, x - unit, y - unit / 2, nullptr);
+        LineTo(dc, x, y + unit / 2);
+        LineTo(dc, x + unit + 1, y - unit / 2 - 1);
+        rect.left += 3 * unit;
+        rect.right = x - 3 * unit;
+    }
+    DrawTextW(dc, label, -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS |
+              (combo ? DT_LEFT : DT_CENTER));
+    RestoreDC(dc, saved);
+    if (msg == WM_PAINT) EndPaint(control, &paint);
+    return 0;
 }
 
-std::string Text(HWND window, int id) {
-    HWND edit = GetDlgItem(window, id);
-    std::wstring value(GetWindowTextLengthW(edit) + 1, 0);
-    value.resize(GetWindowTextW(edit, value.data(), value.size()));
-    int n = WideCharToMultiByte(CP_UTF8, 0, value.data(), value.size(), nullptr, 0, nullptr, nullptr);
-    std::string bytes(n, 0);
-    if (n) WideCharToMultiByte(CP_UTF8, 0, value.data(), value.size(), bytes.data(), n, nullptr, nullptr);
-    return bytes;
+void StyleWindow(HWND window, bool help) {
+    // DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND on Windows 11.
+    const DWORD square = 1;
+    DwmSetWindowAttribute(window, 33, &square, sizeof(square));
+    SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(DoumaIcon(false)));
+    SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(DoumaIcon(true)));
+    HIGHCONTRASTW contrast{sizeof(contrast)};
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON)) return;
+    SetPropW(window, L"DoumaColors", reinterpret_cast<HANDLE>(1));
+    if (help) {
+        for (int id = 420; id <= 427; ++id) SetWindowSubclass(GetDlgItem(window, id), Surface, id, 0);
+        for (int id : {kOpenFolder, kSettings}) SetWindowSubclass(GetDlgItem(window, id), Surface, id, 0);
+    } else {
+        RECT height{0, 0, 0, 10};
+        MapDialogRect(window, &height);
+        for (int id : {kTable, kAux}) {
+            SendDlgItemMessageW(window, id, CB_SETITEMHEIGHT, -1, height.bottom);
+            SendDlgItemMessageW(window, id, CB_SETITEMHEIGHT, 0, height.bottom);
+            SendDlgItemMessageW(window, id, CB_SETDROPPEDWIDTH, height.bottom * 10, 0);
+            SetWindowSubclass(GetDlgItem(window, id), Surface, id, 0);
+        }
+        SetWindowSubclass(GetDlgItem(window, kRefresh), Surface, kRefresh, 0);
+    }
+}
+
+void Fill(HWND window, int id, const std::vector<fs::path>& files, const fs::path& selected) {
+    HWND box = GetDlgItem(window, id);
+    SendMessageW(box, CB_RESETCONTENT, 0, 0);
+    SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"无"));
+    int active = 0;
+    for (const auto& file : files) {
+        auto label = file.stem().wstring();
+        if (file.has_parent_path()) label = file.parent_path().filename().wstring().substr(2) + L"（旧方案）";
+        else if (label == L"无") label = file.wstring();
+        const auto index = SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        if (index < 0) break;
+        if (_wcsicmp(file.c_str(), selected.c_str()) == 0) active = static_cast<int>(index);
+    }
+    SendMessageW(box, CB_SETCURSEL, active, 0);
 }
 
 struct Dialog {
-    ProfileLibrary library;
+    fs::path dir;
     HostRuntime& runtime;
-    std::vector<std::string> names;
-    std::string active;
-    std::optional<std::string> original;
-    HWND window = nullptr;
+    TableFiles files;
+    TableSelection selected;
 
-    void Warn(const wchar_t* msg) {
-        MessageBoxW(window, msg, L"豆码", MB_ICONWARNING);
+    void Refresh(HWND window) {
+        files = ScanTables(dir);
+        selected = TableSelection::Read(dir);
+        Fill(window, kTable, files.tables, selected.table);
+        Fill(window, kAux, files.auxiliary, selected.aux);
     }
 
-    bool Discard() {
-        return !SendDlgItemMessageW(window, 309, EM_GETMODIFY, 0, 0) ||
-            MessageBoxW(window, L"放弃未保存的词条修改？", L"豆码", MB_YESNO | MB_ICONQUESTION) == IDYES;
-    }
-
-    void Refresh() {
-        active = library.Active().value_or("");
-        names = library.Names();
-        names.insert(names.begin(), "");
-        HWND box = GetDlgItem(window, 301);
-        SendMessageW(box, CB_RESETCONTENT, 0, 0);
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            auto label = i ? Wide(names[i]) : L"默认目录";
-            SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-            if (names[i] == active) SendMessageW(box, CB_SETCURSEL, i, 0);
-        }
-        auto label = L"个人词条 · " + (active.empty() ? std::wstring(L"默认目录") : Wide(active));
-        SetDlgItemTextW(window, 308, label.c_str());
-        const auto path = library.Directory(active) / "custom_entries.txt";
-        std::error_code ec;
-        original = ReadFileBytes(path);
-        const auto& data = original;
-        bool ok = data || (!fs::exists(path, ec) && !ec);
-        std::istringstream input(data.value_or(""));
-        auto decoded = DecodeDictionary(input);
-        ok = ok && decoded && decoded->size() <= 4 * 1024 * 1024;
-        std::string content;
-        if (ok) {
-            for (char c : *decoded) {
-                if (c == '\n' && !content.ends_with('\r')) content += '\r';
-                content += c;
-            }
-        }
-        SetDlgItemTextW(window, 309, ok ? Wide(content).c_str() : L"文件过大或无法读取，请在目录中编辑。");
-        for (int id : {309, 310, 311}) EnableWindow(GetDlgItem(window, id), ok);
-        SendDlgItemMessageW(window, 309, EM_SETMODIFY, FALSE, 0);
-    }
-
-    void Switch(const std::string& name) {
-        if (!library.Select(name)) return Warn(L"无法切换，请检查方案文件。");
-        if (!runtime.TriggerReload()) {
-            library.Select(active);
-            return Warn(L"加载失败，保留原方案。");
-        }
-        Refresh();
-    }
-
-    void Transfer(bool save) {
-        wchar_t path[4096]{};
-        OPENFILENAMEW file{};
-        file.lStructSize = sizeof(file);
-        file.hwndOwner = window;
-        file.lpstrFile = path;
-        file.nMaxFile = 4096;
-        file.lpstrFilter = save ? L"豆码方案\0*.douma\0" : L"方案与码表\0*.douma;*.ini;*.txt;*.tsv;*.yaml\0所有文件\0*.*\0";
-        file.lpstrDefExt = save ? L"douma" : nullptr;
-        file.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-        if (save) {
-            if (!GetSaveFileNameW(&file)) return;
-            auto dir = library.Directory(active);
-            ProfileFiles files;
-            for (auto [key, field] : {std::pair{"code_table.txt", &files.table}, {"aux1.tsv", &files.aux},
-                                      {"scheme.ini", &files.rules}, {"custom_entries.txt", &files.custom}}) {
-                std::error_code ec;
-                if (!fs::exists(dir / key, ec) && !ec) continue;
-                auto data = ReadFileBytes(dir / key);
-                if (!data) return Warn(L"读取方案文件失败。");
-                *field = std::move(*data);
-            }
-            auto bytes = files.Pack();
-            if (bytes.empty() || !files.Build() || !SaveFileBytes(path, bytes))
-                Warn(L"导出失败，请检查文件和目标目录。");
+    void Select(HWND window, int id) {
+        const auto index = SendDlgItemMessageW(window, id, CB_GETCURSEL, 0, 0);
+        const auto& options = id == kTable ? files.tables : files.auxiliary;
+        if (index < 0 || static_cast<std::size_t>(index) > options.size()) return;
+        auto next = selected;
+        auto& path = id == kTable ? next.table : next.aux;
+        path = index ? options[index - 1] : fs::path{};
+        if (runtime.SelectTables(next)) {
+            InvalidateRect(GetDlgItem(window, id), nullptr, FALSE);
+            selected = std::move(next);
             return;
         }
-        auto name = Text(window, 304);
-        if (!ProfileLibrary::ValidName(name)) return Warn(L"请先填写新方案名，可使用中文、字母或数字。");
-        if (!GetOpenFileNameW(&file)) return;
-        auto data = ReadFileBytes(path);
-        if (!data) return Warn(L"文件不可读或超过 128 MiB。");
-        const bool plain_jde = !data->starts_with("DOUMA/") &&
-                               IsDlgButtonChecked(window, 305) == BST_CHECKED;
-        auto files = ProfileFiles::Import(std::move(*data), plain_jde);
-        if (files && plain_jde)
-            files->aux = ReadFileBytes(library.Directory("") / "aux1.tsv").value_or("");
-        ImportReport report;
-        if (!files || !files->Build(&report)) return Warn(L"方案无效，原方案未改动。");
-        auto msg = L"基础词条 " + std::to_wstring(report.accepted) + L" 条，跳过 " +
-                   std::to_wstring(report.skipped) + L" 行。导入并启用「" + Wide(name) + L"」？";
-        if (MessageBoxW(window, msg.c_str(), L"导入预览", MB_OKCANCEL) != IDOK) return;
-        if (!library.Install(name, *files)) return Warn(L"保存失败，请检查名称是否重复。");
-        Switch(name);
-    }
-
-    void Command(int id) {
-        auto index = SendDlgItemMessageW(window, 301, CB_GETCURSEL, 0, 0);
-        if (id == IDCANCEL && Discard()) EndDialog(window, 0);
-        if (id == 302 && index >= 0 && Discard()) Switch(names.at(index));
-        if (id == 303 && index > 0 && Discard() &&
-            MessageBoxW(window, L"将所选方案移出列表并保留文件？", L"归档", MB_YESNO) == IDYES) {
-            if (!library.Archive(names.at(index))) return Warn(L"归档失败，请先切换到其他方案。");
-            Refresh();
-        }
-        if (id == 306 && Discard()) Transfer(false);
-        if (id == 307) {
-            if (SendDlgItemMessageW(window, 309, EM_GETMODIFY, 0, 0)) return Warn(L"请先保存词条再导出。");
-            Transfer(true);
-        }
-        if (id == 310) {
-            SetDlgItemTextW(window, 309, L"");
-            SendDlgItemMessageW(window, 309, EM_SETMODIFY, TRUE, 0);
-        }
-        if (id == 311) {
-            auto text = Text(window, 309);
-            std::istringstream input(text);
-            if (!CodeTable{}.ApplyOverrides(input)) return Warn(L"词条格式有误，请检查编码和位次。");
-            const auto path = library.Directory(active) / "custom_entries.txt";
-            auto old = ReadFileBytes(path);
-            if (old != original || library.Active() != active)
-                return Warn(L"方案或词条已被修改，请重新打开后再保存。");
-            if (!SaveFileBytes(path, text)) return Warn(L"无法保存词条。");
-            if (!runtime.TriggerReload()) {
-                SaveFileBytes(path, old.value_or(""));
-                return Warn(L"重载失败，请检查方案。");
-            }
-            Refresh();
-        }
+        Refresh(window);
+        MessageBoxW(window, L"无法使用所选文件。请检查文件内容和目录写入权限。", L"豆码", MB_ICONWARNING);
     }
 };
 
@@ -171,25 +162,51 @@ INT_PTR CALLBACK OnDialog(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     auto* state = reinterpret_cast<Dialog*>(GetWindowLongPtrW(window, DWLP_USER));
     if (message == WM_INITDIALOG) {
         state = reinterpret_cast<Dialog*>(lp);
-        state->window = window;
-        SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(DoumaIcon(false)));
-        SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(DoumaIcon(true)));
         SetWindowLongPtrW(window, DWLP_USER, lp);
-        SendDlgItemMessageW(window, 309, EM_SETLIMITTEXT, 8 * 1024 * 1024, 0);
-        state->Refresh();
+        StyleWindow(window, !state);
+        if (state) state->Refresh(window);
         return TRUE;
     }
-    if (state && message == WM_COMMAND && HIWORD(wp) == BN_CLICKED) {
-        state->Command(LOWORD(wp));
+    if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wp) == IDCANCEL)) {
+        EndDialog(window, 0);
         return TRUE;
     }
-    if (state && message == WM_CLOSE) { state->Command(IDCANCEL); return TRUE; }
+    if (message == WM_NCDESTROY) RemovePropW(window, L"DoumaColors");
+    if ((message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC) && GetPropW(window, L"DoumaColors")) {
+        const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+        HDC dc = reinterpret_cast<HDC>(wp);
+        SetTextColor(dc, id >= 410 && id <= 412 ? kBlue : kInk);
+        SetBkMode(dc, TRANSPARENT);
+        return reinterpret_cast<INT_PTR>(GetStockObject(WHITE_BRUSH));
+    }
+    if (message != WM_COMMAND) return FALSE;
+    const int id = LOWORD(wp);
+    if (!state) {
+        if (id == kOpenFolder || id == kSettings) EndDialog(window, id);
+        return TRUE;
+    }
+    if ((id == kTable || id == kAux) && HIWORD(wp) == CBN_SELCHANGE) {
+        state->Select(window, id);
+        return TRUE;
+    }
+    if (id == kRefresh && HIWORD(wp) == BN_CLICKED) {
+        state->Refresh(window);
+        if (!state->runtime.TriggerReload())
+            MessageBoxW(window, L"加载失败，已保留上次加载的内容。请检查码表和辅助码文件。", L"豆码", MB_ICONWARNING);
+        return TRUE;
+    }
     return FALSE;
 }
 }  // namespace
 
 void ShowProfileDialog(const fs::path& dir, HostRuntime& runtime) {
-    Dialog state{ProfileLibrary(dir), runtime};
+    Dialog state{dir, runtime, {}, {}};
     DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(201), nullptr, OnDialog,
                     reinterpret_cast<LPARAM>(&state));
+}
+
+void ShowHelpDialog(const fs::path& dir, HostRuntime& runtime) {
+    const auto action = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(202), nullptr, OnDialog, 0);
+    if (action == kSettings) ShowProfileDialog(dir, runtime);
+    if (action == kOpenFolder) ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }

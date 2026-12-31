@@ -8,13 +8,13 @@
 
 #include "host_runtime.h"
 #include "app_icon.h"
-#include "core/profile_library.h"
+#include "table_selection.h"
 
+void ShowHelpDialog(const std::filesystem::path&, douma::windows::host::HostRuntime&);
 void ShowProfileDialog(const std::filesystem::path&, douma::windows::host::HostRuntime&);
 
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 namespace {
@@ -33,9 +33,9 @@ constexpr UINT kCmdToggleEnabled = 1002;
 constexpr UINT kCmdToggleSingleChar = 1003;
 constexpr UINT kCmdToggleFullPinyin = 1004;
 constexpr UINT kCmdToggleAutoStart = 1005;
-constexpr UINT kCmdReloadTable = 1006;
+constexpr UINT kCmdHelp = 1010;
 constexpr UINT kCmdOpenDataDir = 1007;
-constexpr UINT kCmdEditCustom = 1009;
+constexpr UINT kCmdSettings = 1009;
 constexpr UINT kCmdExit = 1008;
 
 constexpr wchar_t kRegConfigKey[] = L"Software\\Douma";
@@ -51,7 +51,8 @@ std::filesystem::path g_data_dir;
 std::wstring g_status_text = L"状态：正在连接豆包输入法…";
 
 bool ExtractResourceToFile(UINT res_id, const std::filesystem::path& dest, bool overwrite) {
-    if (!overwrite && std::filesystem::exists(dest)) return true;
+    std::error_code ec;
+    if (!overwrite && std::filesystem::exists(dest, ec)) return true;
     HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(res_id), RT_RCDATA);
     if (!res) return false;
     const DWORD size = SizeofResource(nullptr, res);
@@ -60,12 +61,16 @@ bool ExtractResourceToFile(UINT res_id, const std::filesystem::path& dest, bool 
     const void* data = LockResource(loaded);
     if (!data) return false;
 
-    std::error_code ec;
     std::filesystem::create_directories(dest.parent_path(), ec);
-    std::ofstream out(dest, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-    return out.good();
+    if (ec) return false;
+    // CREATE_NEW also protects a table copied in after the existence check.
+    HANDLE file = CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr,
+                              overwrite ? CREATE_ALWAYS : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return !overwrite && GetLastError() == ERROR_FILE_EXISTS;
+    DWORD written = 0;
+    const bool ok = WriteFile(file, data, size, &written, nullptr) && written == size;
+    CloseHandle(file);
+    return ok;
 }
 
 std::filesystem::path GetAppDataRoot() {
@@ -198,9 +203,9 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
                 kCmdToggleAutoStart, L"开机自启动");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kCmdEditCustom, L"方案与个人词库…");
-    AppendMenuW(menu, MF_STRING, kCmdReloadTable, L"重新加载码表");
+    AppendMenuW(menu, MF_STRING, kCmdSettings, L"方案设置…");
     AppendMenuW(menu, MF_STRING, kCmdOpenDataDir, L"打开码表目录");
+    AppendMenuW(menu, MF_STRING, kCmdHelp, L"使用帮助…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdExit, L"退出（安全卸载）");
 
@@ -251,20 +256,15 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                 case kCmdToggleAutoStart:
                     SetAutoStart(!IsAutoStartEnabled());
                     break;
-                case kCmdReloadTable:
-                    if (!g_runtime.TriggerReload())
-                        MessageBoxW(nullptr, L"加载失败，已保留原方案。请检查码表、方案和自定义词条。",
-                                    L"豆码 Douma", MB_OK | MB_ICONWARNING);
+                case kCmdHelp:
+                    ShowHelpDialog(g_data_dir, g_runtime);
                     break;
-                case kCmdEditCustom:
+                case kCmdSettings:
                     ShowProfileDialog(g_data_dir, g_runtime);
                     break;
-                case kCmdOpenDataDir: {
-                    douma::core::ProfileLibrary library(g_data_dir);
-                    auto dir = library.Directory(library.Active().value_or(""));
-                    ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                case kCmdOpenDataDir:
+                    ShellExecuteW(nullptr, L"open", g_data_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                     break;
-                }
                 case kCmdExit:
                     DestroyWindow(hwnd);
                     break;
@@ -318,43 +318,36 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int) {
     g_data_dir = root / L"data";
 
     const auto dll_path = g_runtime_dir / L"douma_service_hook.dll";
-    const auto table_path = g_data_dir / L"code_table.txt";
-    const auto aux_path = g_data_dir / L"aux1.tsv";
-    const auto scheme_path = g_data_dir / L"scheme.ini";
-
     // A locked older DLL may implement a different host protocol.
     if (!ExtractResourceToFile(kResDll, dll_path, true)) {
         MessageBoxW(nullptr, L"无法更新豆码组件，请退出旧版豆码后重试。", L"豆码", MB_OK | MB_ICONERROR);
         CloseHandle(mutex);
         return 1;
     }
-    // Preserve user edits to code_table.txt / aux1.tsv if already present.
-    ExtractResourceToFile(kResCodeTable, table_path, false);
-    ExtractResourceToFile(kResAuxTable, aux_path, false);
+    if (!ExtractResourceToFile(kResCodeTable, g_data_dir / kDefaultTable, false) ||
+        !ExtractResourceToFile(kResAuxTable, g_data_dir / kDefaultAux, false)) {
+        MessageBoxW(nullptr, L"无法创建默认码表，请检查码表目录的写入权限。", L"豆码", MB_ICONERROR);
+        CloseHandle(mutex);
+        return 1;
+    }
 
     HostConfig cfg;
     cfg.dll_path = dll_path;
-    cfg.table_path = table_path;
-    cfg.aux_path = aux_path;
-    cfg.scheme_path = scheme_path;
+    cfg.table_path = SelectionPath(g_data_dir);
     cfg.enabled = ReadRegDword(L"Enabled", 1u) != 0;
     cfg.single_char = ReadRegDword(L"SingleCharMode", 0u) != 0;
     cfg.full_pinyin_bridge = ReadRegDword(L"FullPinyinBridge", 0u) != 0;
 
     std::size_t entries = 0;
-    douma::core::ProfileLibrary library(g_data_dir);
-    if (library.Active() != "" && !douma::core::LoadActiveProfile(table_path, aux_path, scheme_path)) {
-        if (MessageBoxW(nullptr, L"当前方案不可用，是否切回默认目录？原方案文件将保留。",
-                        L"豆码", MB_YESNO | MB_ICONWARNING) == IDYES &&
-            douma::core::LoadProfile(table_path, aux_path, scheme_path)) {
-            library.Select("");
-        }
-    }
     if (!g_runtime.Initialize(cfg, entries)) {
-        MessageBoxW(nullptr, L"初始化豆码失败：无法加载码表或创建共享内存。", L"豆码 Douma",
-                    MB_OK | MB_ICONERROR);
-        CloseHandle(mutex);
-        return 1;
+        MessageBoxW(nullptr, L"无法加载设置。请检查文件，或在方案设置中更换码表和辅助码。",
+                    L"豆码", MB_OK | MB_ICONWARNING);
+        ShowProfileDialog(g_data_dir, g_runtime);
+        if (!g_runtime.Initialize(cfg, entries)) {
+            MessageBoxW(nullptr, L"初始化失败，请检查码表和运行权限。", L"豆码", MB_OK | MB_ICONERROR);
+            CloseHandle(mutex);
+            return 1;
+        }
     }
 
     WNDCLASSW wc{};

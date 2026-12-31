@@ -9,7 +9,7 @@
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/engine.h"
-#include "core/profile_library.h"
+#include "table_selection.h"
 #include "doubao_profile.h"
 #include "shared_state.h"
 
@@ -178,7 +178,7 @@ void ReloadDictionariesIfNeeded() {
         if (g_data && seq == g_loaded_reload_seq) return;
     }
 
-    auto next = LoadActiveProfile(PathFromUtf8(g_shared->table_path),
+    auto next = LoadHostProfile(PathFromUtf8(g_shared->table_path),
                                   PathFromUtf8(g_shared->aux_path),
                                   PathFromUtf8(g_shared->scheme_path));
     std::lock_guard<std::mutex> lock(g_data_mutex);
@@ -198,7 +198,7 @@ void InjectDoumaCandidates(void* ranked_result) {
         std::lock_guard<std::mutex> lock(g_data_mutex);
         data = g_data;
     }
-    if (!data || !data->table.size()) return;
+    if (!data) return;
 
     std::string raw;
     std::uint64_t epoch = 0;
@@ -219,6 +219,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     constexpr std::size_t max_ranked = 512;
     if (native_count > max_ranked) return;
     if (native_count) g_shared->composing_epoch.store(epoch, std::memory_order_release);
+    if (!data->table.size() && !data->scheme.aux_enabled) return;
 
     std::vector<std::string> native_words;
     native_words.reserve(native_count < 32 ? native_count : 32);
@@ -279,7 +280,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     // Give the table entry the full spelling and keep the partial native choice.
     if (plan.aux_mode) {
         snapshot.kinds.assign(snapshot.words.size(), NativeKind::Partial);
-    } else if ((raw.size() == 3 && scheme.aux_enabled) || raw.size() == scheme.single_char_code_len) {
+    } else if (raw.size() == 3 || raw.size() == scheme.single_char_code_len) {
         // A one-character match can leave the rest of a three- or four-key
         // code pending (pkq -> ping'q, isih -> chong'chang). This also holds
         // when personalization puts that partial match first in the list.

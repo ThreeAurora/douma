@@ -4,7 +4,7 @@
 #include <tlhelp32.h>
 
 #include "core/alias_rule.h"
-#include "core/profile_library.h"
+#include "table_selection.h"
 #include "core/shuangpin.h"
 #include "doubao_profile.h"
 
@@ -113,7 +113,7 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     loaded_entries_out = 0;
     config_ = config;
 
-    auto profile = LoadActiveProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadHostProfile(config_.table_path, config_.aux_path, config_.scheme_path);
     if (!profile) return false;
     loaded_entries_out = profile->table.size();
     scheme_ = std::move(profile->scheme);
@@ -317,18 +317,30 @@ bool HostRuntime::FullPinyinBridge() const {
 }
 
 bool HostRuntime::TriggerReload() {
-    auto profile = LoadActiveProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadHostProfile(config_.table_path, config_.aux_path, config_.scheme_path);
     if (!profile) return false;
-    if (scheme_.full_pinyin_bridge != profile->scheme.full_pinyin_bridge)
-        config_.full_pinyin_bridge = profile->scheme.full_pinyin_bridge;
-    scheme_ = std::move(profile->scheme);
+    ApplyScheme(std::move(profile->scheme));
+    return true;
+}
+
+bool HostRuntime::SelectTables(const TableSelection& selection) {
+    const auto dir = config_.table_path.parent_path().parent_path();
+    auto profile = selection.Load(dir);
+    if (!profile || !selection.Save(dir)) return false;
+    ApplyScheme(std::move(profile->scheme));
+    return true;
+}
+
+void HostRuntime::ApplyScheme(core::Scheme scheme) {
+    if (scheme_.full_pinyin_bridge != scheme.full_pinyin_bridge)
+        config_.full_pinyin_bridge = scheme.full_pinyin_bridge;
+    scheme_ = std::move(scheme);
     semicolon_apostrophe_ = scheme_.enable_semicolon_apostrophe;
     tab_page_down_ = scheme_.tab_page_down;
     ResetRaw();
     if (shared_) {
         shared_->reload_seq.fetch_add(1u, std::memory_order_acq_rel);
     }
-    return true;
 }
 
 std::uint32_t HostRuntime::HookStatusCode() const {
@@ -485,6 +497,23 @@ std::string HostRuntime::FullPinyinSpelling() const {
     return expansion.letters.empty() ? raw_ : std::move(expansion.letters);
 }
 
+// Cancel the transformed composition and let Doubao commit the actual keys.
+// Enter keeps Chinese mode, while Shift follows the user's toggle setting.
+bool HostRuntime::CommitRaw(WORD key) {
+    const HWND field = composition_field_;
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        pending_ops_.clear();
+    }
+    std::vector<INPUT> inputs;
+    AppendVkPair(inputs, VK_ESCAPE);
+    for (const char ch : raw_) AppendVkPair(inputs, static_cast<WORD>('A' + ch - 'a'));
+    AppendVkPair(inputs, key);
+    ResetRaw();
+    if (field != FocusedField()) return true;
+    return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) != 0;
+}
+
 // A Shift tap commits Doubao's current spelling on key-up. When the spelling
 // changed, defer Shift until we know whether this is a tap or a shortcut.
 bool HostRuntime::HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down) {
@@ -502,36 +531,19 @@ bool HostRuntime::HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down) {
 
     const WORD shift = deferred_shift_;
     deferred_shift_ = 0;
-    std::vector<INPUT> inputs;
-    if (down) {
-        // Replay both downs together. Physical releases still pass through.
-        inputs.push_back(KeyDown(shift));
-        INPUT next = KeyDown(vk);
-        next.ki.wScan = static_cast<WORD>(key.scanCode);
-        if (key.flags & LLKHF_EXTENDED) next.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
-        inputs.push_back(next);
-    } else {
-        if (!IsDoubaoActivelyComposing() || !IsForegroundChineseIme()) {
-            ResetRaw();
-            return true;
-        }
-        // The original keys below already include any unflushed spelling edits.
-        {
-            std::lock_guard<std::mutex> lock(queue_mutex_);
-            pending_ops_.clear();
-        }
-        // Cancel only the live composition. Let Doubao commit the original
-        // keys and perform its own configured Chinese/English switch.
-        AppendVkPair(inputs, VK_ESCAPE);
-        for (const char ch : raw_) AppendVkPair(inputs, static_cast<WORD>('A' + ch - 'a'));
-        AppendVkPair(inputs, shift);
+    if (!down) {
+        if (IsDoubaoActivelyComposing() && IsForegroundChineseIme()) return CommitRaw(shift);
+        ResetRaw();
+        return true;
     }
+    // Replay both downs together. Physical releases still pass through.
+    INPUT inputs[] = {KeyDown(shift), KeyDown(vk)};
+    inputs[1].ki.wScan = static_cast<WORD>(key.scanCode);
+    if (key.flags & LLKHF_EXTENDED) inputs[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
     const HWND field = composition_field_;
     ResetRaw();
-    if (field != FocusedField()) return !down;
-    const UINT sent = SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
-    // If only the modifier reached the queue, pass the shortcut key through.
-    return down ? sent == inputs.size() : sent != 0;
+    if (field != FocusedField()) return false;
+    return SendInput(2, inputs, sizeof(INPUT)) == 2;
 }
 
 LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam) {
@@ -614,6 +626,9 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                         // A truncated prefix must never replace a longer composition.
                         self->ResetRaw();
                     }
+                } else if (vk == VK_RETURN && !shift && self->raw_ != self->sent_host_ &&
+                           self->IsDoubaoActivelyComposing() && IsForegroundChineseIme()) {
+                    if (self->CommitRaw(VK_RETURN)) return 1;
                 } else if (vk == VK_BACK) {
                     if (!self->raw_.empty()) {
                         self->raw_.pop_back();

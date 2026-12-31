@@ -32,7 +32,8 @@ option(DOUMA_WINDOWS_ADAPTER "Build the Windows input adapter" ${WIN32})
 if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR))
     add_library(douma_windows STATIC
         platforms/windows/input_adapter.cpp
-        platforms/windows/session_coordinator.cpp)
+        platforms/windows/session_coordinator.cpp
+        platforms/windows/host/table_selection.cpp)
     add_library(douma::windows ALIAS douma_windows)
     target_include_directories(douma_windows PUBLIC platforms/windows)
     target_link_libraries(douma_windows PUBLIC douma::core)
@@ -59,7 +60,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
         add_library(douma_service_hook SHARED platforms/windows/host/service_hook.cpp)
         set_target_properties(douma_service_hook PROPERTIES PREFIX "")
         target_include_directories(douma_service_hook PRIVATE platforms/windows/host)
-        target_link_libraries(douma_service_hook PRIVATE douma::core kernel32)
+        target_link_libraries(douma_service_hook PRIVATE douma::windows kernel32)
         # Zig's Windows GNU driver rejects -static together with -shared ("-femit-implib is
         # allowed only when building a Windows DLL"); its MinGW C/C++ runtime is already
         # linked statically for the DLL by default, so only native MinGW needs these flags.
@@ -125,7 +126,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
                 platforms/windows/host/host_runtime.cpp
                 "${DOUMA_TRAY_RES_INPUT}")
             target_include_directories(Douma PRIVATE platforms/windows/host)
-            target_link_libraries(Douma PRIVATE douma::windows user32 kernel32 shell32 advapi32 imm32 comdlg32)
+            target_link_libraries(Douma PRIVATE douma::windows user32 kernel32 shell32 advapi32 imm32 comctl32 gdi32 dwmapi)
             if(NOT MSVC)
                 target_link_options(Douma PRIVATE -static -static-libgcc -static-libstdc++ -municode -Wl,--subsystem,windows)
             endif()

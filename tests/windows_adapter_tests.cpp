@@ -2,6 +2,10 @@
 #include "session_coordinator.h"
 #include "host/doubao_profile.h"
 
+#include "host/table_selection.h"
+#include "core/profile_library.h"
+
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -10,7 +14,51 @@
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << __LINE__ << ": " #expr "\n"; std::exit(1); } } while (0)
 
+static void TestTableSelection() {
+    using namespace douma::core;
+    using namespace douma::windows::host;
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() /
+        ("douma-selection-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));
+    CHECK(SaveFileBytes(dir / kDefaultTable, "pkq 屏\n"));
+    CHECK(SaveFileBytes(dir / kDefaultAux, "屏\tq\n"));
+    CHECK(SaveFileBytes(dir / "active.txt", ""));
+    CHECK(SaveFileBytes(dir / "custom_entries.txt", ""));
+    CHECK(SaveFileBytes(dir / "code_table.txt", "ab 旧表\n"));
+    const auto load = [&]() { return LoadHostProfile(SelectionPath(dir), {}, {}); };
+    CHECK(ScanTables(dir).tables.size() == 2);
+    CHECK(load()->table.Lookup("pkq", 1).at(0) == "屏");
+    CHECK(load()->aux.WordHasAux("屏", 'q'));
+    const fs::path custom = u8"个人 词库.TXT";
+    const fs::path letters = u8"笔画.TSV";
+    CHECK(SaveFileBytes(dir / custom, "ab 自定\n"));
+    CHECK(SaveFileBytes(dir / letters, "字\tz\n"));
+    CHECK(ScanTables(dir).tables.size() == 3 && ScanTables(dir).auxiliary.size() == 2);
+    TableSelection choice{custom, letters};
+    CHECK(choice.Save(dir));
+    CHECK(fs::exists(SelectionPath(dir)) && !fs::exists(dir / kSelectionFile));
+    CHECK(load()->table.Lookup("ab", 1).at(0) == "自定" && load()->aux.WordHasAux("字", 'z'));
+    CHECK(SaveFileBytes(dir / custom, "ab 刷新\n"));
+    CHECK(load()->table.Lookup("ab", 1).at(0) == "刷新");
+    choice.table.clear();
+    CHECK(choice.Save(dir) && !load()->table.size() && load()->aux.WordHasAux("字", 'z'));
+    choice.aux.clear();
+    CHECK(choice.Save(dir) && !load()->table.size() && !load()->scheme.aux_enabled);
+    choice.table = custom;
+    CHECK(choice.Save(dir) && load()->table.size() == 1 && !load()->aux.loaded());
+    CHECK(fs::remove(dir / custom));
+    CHECK(TableSelection::Read(dir).table.empty());
+    CHECK(SaveFileBytes(dir / custom, "broken"));
+    CHECK(!choice.Load(dir));
+    CHECK(ReadFileBytes(dir / kDefaultTable) == "pkq 屏\n");
+    CHECK(ReadFileBytes(dir / kDefaultAux) == "屏\tq\n");
+    CHECK(ReadFileBytes(dir / "code_table.txt") == "ab 旧表\n");
+    CHECK(fs::remove_all(dir) > 0);
+}
+
 int main() {
+    TestTableSelection();
     using namespace douma::core;
     CodeTable table;
     std::istringstream data("a\t啊\na\t爱\na\t安\nxq\t修\n");

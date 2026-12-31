@@ -84,6 +84,14 @@ Windows x64 的 `DoumaPreview.exe` 仅在自己的编辑框中处理输入。程
 - Win32 EDIT 输入 `github` 并轻按左 Shift，正文写入 `github`，组码清空，豆包切到英文。再按 Shift 后 `jde` 空格得到“简单鹤”。在手心输入法试打 `i`、`u`、`v`、`xo` 时豆包候选计数未增加，测试后切回豆包。
 - WebView2 网页输入框读回 `github` 加左 Shift 和 `githux` 退格补 `b` 加右 Shift 的结果，均为 `github`。另测 `pkq`、`ou`、`owjtilygbz` 加空格分别得到“屏”“偶”“我今天吃了一个包子”，`isih;` 与 `isih2` 均得到“宠”。
 
+#### v1.1.0 方案选择与回车输入
+
+2026-12-31 17:07:07 +08:00，Windows x64，豆包 1.2.2.16 中文全拼，启用全拼简句和仅挂接单字。六组 CTest 通过。
+
+- 在独立数据目录预先放入同名自定义文件，启动后加载其原有内容。在设置窗口打开期间放入新的 TXT 和 TSV，点“刷新”后可分别选择。重启后复核主码表与“无”，两项都选“无”时服务端主码表词条数为零。正式版选择记录保存在 `data/settings/douma-selection.ini`。
+- 在前台 Win32 输入框，旧版 `github` 加回车写入 `gchthshb`。新版主键盘和小键盘回车均写入 `github`，保持中文，接着输入 `jde` 加空格得到“github简单鹤”。`nihc`、`xo`、`owjt` 和退格纠正后的 `github` 均按原码上屏。
+- Shift 提交 `github`、`isih;` 和 `isih2` 选“宠”、`pkq` 选“屏”和 `uiuic` 选“试试”均通过，选词后组码清空。
+
 ## 官方引擎共用程度
 
 本机 Windows 1.2.0.15 安装目录和 Android 1.5.10 官方 APK 的只读对照。可用以下命令复查，不需要用户词库或运行时内存。

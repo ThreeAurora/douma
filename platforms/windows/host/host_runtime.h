@@ -18,6 +18,8 @@
 
 namespace douma::windows::host {
 
+struct TableSelection;
+
 inline constexpr UINT kWmFlushBridge = WM_APP + 21;
 
 enum class AttachResult {
@@ -72,6 +74,7 @@ public:
     void SetFullPinyinBridge(bool enabled);
     bool FullPinyinBridge() const;
     bool TriggerReload();
+    bool SelectTables(const TableSelection& selection);
 
     std::uint32_t HookStatusCode() const;
     std::uint64_t HookCalls() const;
@@ -104,6 +107,8 @@ private:
     void EnqueueSingleVk(WORD vk);
     std::string FullPinyinSpelling() const;
     void NotifyFlush();
+    void ApplyScheme(core::Scheme scheme);
+    bool CommitRaw(WORD key);
     bool HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down);
 
     HostConfig config_;
