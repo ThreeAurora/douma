@@ -27,9 +27,9 @@ int main() {
     bridge.Focus({1, 2, 3});
     CHECK(bridge.Composition("nihc") && bridge.host_code() == "nihao");
     CHECK(bridge.raw_code() == "nihc");
-    CHECK(bridge.Composition("owm") && bridge.host_code() == "wm");
+    CHECK(bridge.Composition("owm") && bridge.host_code() == "owm");
     CHECK(bridge.raw_code() == "owm");
-    CHECK(bridge.Composition("ow") && bridge.host_code() == "w");
+    CHECK(bridge.Composition("ow") && bridge.host_code() == "ow");
     bridge.Focus({1, 2, 4});
     CHECK(bridge.host_code().empty());
     CHECK(bridge.Composition("owjtilygbz") && bridge.host_code() == "wjtchlygbz");
@@ -40,8 +40,8 @@ int main() {
     douma::windows::InputAdapter initials(std::make_shared<Engine>(CodeTable{}, AuxTable{}, pinyin));
     initials.Focus({1, 2, 5});
     CHECK(initials.Composition("o") && initials.host_code() == "o");
-    CHECK(initials.Composition("ow") && initials.host_code() == "w");
-    CHECK(initials.Composition("owj") && initials.host_code() == "wj");
+    CHECK(initials.Composition("ow") && initials.host_code() == "ow");
+    CHECK(initials.Composition("owj") && initials.host_code() == "owj");
     CHECK(initials.Composition("owjt") && initials.host_code() == "wjt");
     CHECK(initials.Composition("owjti") && initials.host_code() == "wjtc");
     CHECK(initials.Composition("owjtil") && initials.host_code() == "wjtcl");

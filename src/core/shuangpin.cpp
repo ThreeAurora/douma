@@ -178,6 +178,12 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
         return {ExpansionMode::InitialsSentence, syllables, StripSeparators(syllables)};
     }
 
+    // Each short code needs a distinct host query, including o -> oo.
+    if (initials_prefix == "o" && raw_keys.front() == 'o') {
+        if (raw_keys.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string_view::npos) return {};
+        return {ExpansionMode::Literal, std::string(raw_keys), std::string(raw_keys)};
+    }
+
     const auto decoded = DecodeShuangpin(aliases.MapFullCode(raw_keys));
     // Keep completed syllables while the next pair is being typed. Disabling
     // the prefix restores the previous odd-length abbreviation rule.

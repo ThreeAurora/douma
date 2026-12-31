@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "common/utf8.h"
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/engine.h"
@@ -217,6 +218,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     const std::size_t native_count = static_cast<std::size_t>(end - begin);
     constexpr std::size_t max_ranked = 512;
     if (native_count > max_ranked) return;
+    if (native_count) g_shared->composing_epoch.store(epoch, std::memory_order_release);
 
     std::vector<std::string> native_words;
     native_words.reserve(native_count < 32 ? native_count : 32);
@@ -273,9 +275,24 @@ void InjectDoumaCandidates(void* ranked_result) {
     if (plan.items.size() > max_ranked - native_count) plan.items.resize(max_ranked - native_count);
     if (plan.items.empty()) return;
     Snapshot snapshot{raw, std::move(native_words)};
-    // A matching two-character native word may consume just the first two
-    // syllables (shi'shi'c). The table selection must consume the auxiliary key too.
-    if (plan.aux_mode) snapshot.kinds.assign(snapshot.words.size(), NativeKind::Partial);
+    // A native homograph can commit only the phonetic part (ping'q, shi'shi'c).
+    // Give the table entry the full spelling and keep the partial native choice.
+    if (plan.aux_mode) {
+        snapshot.kinds.assign(snapshot.words.size(), NativeKind::Partial);
+    } else if ((raw.size() == 3 && scheme.aux_enabled) || raw.size() == scheme.single_char_code_len) {
+        // A one-character match can leave the rest of a three- or four-key
+        // code pending (pkq -> ping'q, isih -> chong'chang). This also holds
+        // when personalization puts that partial match first in the list.
+        void* two_character = nullptr;
+        for (std::size_t i = 0; i < snapshot.words.size(); ++i) {
+            const auto length = douma::common::Utf8CharLength(snapshot.words[i]);
+            snapshot.kinds.push_back(length == 1 ? NativeKind::Partial : NativeKind::Plain);
+            if (!two_character && length == 2) two_character = begin[i];
+        }
+        if (two_character && snapshot.kinds.front() == NativeKind::Partial) {
+            template_cand = two_character;
+        }
+    }
     auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
 
     // Move matching native objects with their metadata intact, before any insert

@@ -15,7 +15,7 @@ static std::shared_ptr<const Engine> Fixture(Scheme scheme = DefaultJdeScheme())
         data << "uiui\t普通" << i << "\ntest\t多字" << i << '\n';
     data << "test\t𠮷\nuiui\t试\nuiui\t试试看\nuiui\t试试\n"
             "aniw\t①\naniw\t案\nxq\t修\nxq\t简词\n"
-            "ouui\t欧式\novuim\t自定义\nobxq\t别名\n";
+            "ou\t偶\novu\t短码\nouui\t欧式\novuim\t自定义\nobxq\t别名\n";
     CodeTable table;
     std::istringstream words(data.str());
     CHECK(table.LoadFromStream(words));
@@ -109,23 +109,24 @@ static void TestPinyinInput() {
     bridge.Begin("bczi");
     CHECK(bridge.raw() == "bczi" && bridge.host() == "baozi");
     bridge.Begin("obz");
-    CHECK(bridge.raw() == "obz" && bridge.host() == "bz");
+    CHECK(bridge.raw() == "obz" && bridge.host() == "obz");
     bridge.Begin("obxo");
     CHECK(bridge.host() == "bxo" && bridge.Page().items.empty());
     const auto one = bridge.Begin("ou");
-    CHECK(bridge.host() == "sh");
+    CHECK(bridge.host() == "ou");
+    CHECK(bridge.ApplyNative(one, {"欧"}) && bridge.Page().items.at(0).text == "偶");
     const auto two = bridge.Begin("osh");
-    CHECK(bridge.host() == "sh" && bridge.raw() == "osh");
+    CHECK(bridge.host() == "osh" && bridge.raw() == "osh");
     CHECK(!bridge.ApplyNative(one, {"旧"}) && bridge.ApplyNative(two, {"新"}));
     const auto singleO = bridge.Begin("o");
     CHECK(bridge.raw() == "o" && bridge.host() == "o");
     const auto doubleO = bridge.Append('o');
-    CHECK(bridge.raw() == "oo" && bridge.host() == "o");
+    CHECK(bridge.raw() == "oo" && bridge.host() == "oo");
     CHECK(!bridge.ApplyNative(singleO, {"旧"}) && bridge.ApplyNative(doubleO, {"喔"}));
     bridge.Backspace();
     CHECK(bridge.raw() == "o" && bridge.host() == "o");
     const auto stale = bridge.Append('v');
-    CHECK(bridge.raw() == "ov" && bridge.host() == "zh");
+    CHECK(bridge.raw() == "ov" && bridge.host() == "ov");
     bridge.Append('u');
     const auto current = bridge.Append('i');
     CHECK(bridge.raw() == "ovui" && bridge.host() == "zhshch");
@@ -140,6 +141,7 @@ static void TestPinyinInput() {
     bridge.Backspace();
     CHECK(!bridge.ApplyNative(five, {"过期"}) && bridge.host() == "zhshch");
     bridge.Backspace();
+    CHECK(bridge.host() == "ovu" && bridge.Page().items.at(0).text == "短码");
     bridge.Backspace();
     bridge.Backspace();
     CHECK(bridge.raw() == "o" && bridge.host() == "o");
@@ -173,7 +175,7 @@ static void TestPinyinInput() {
     automatic.Begin("wj");
     CHECK(automatic.host() == "wan");
     automatic.Begin("owj");
-    CHECK(automatic.host() == "wj");
+    CHECK(automatic.host() == "owj");
     automatic.Begin("uiuic");
     CHECK(automatic.host() == "shishic" && automatic.Page().items.at(0).text == "试试");
     scheme.single_letter_initials = false;

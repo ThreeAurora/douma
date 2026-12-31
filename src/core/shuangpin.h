@@ -22,6 +22,7 @@ enum class ExpansionMode {
     FullSyllables,     // Valid double-pinyin pairs -> full pinyin (e.g. uiui -> shishi, shui -> sangshi)
     MixedSentence,
     InitialsSentence,  // Abbreviated sentence initials (e.g. wjyglz -> wjyglz, vyuma -> zhyshma)
+    Literal,           // Short o codes are passed through as typed.
 };
 
 struct PinyinExpansion {
@@ -39,10 +40,11 @@ std::string InitialForLetter(char key);
 // Decode raw keys into both full-syllable and initials interpretations.
 ShuangpinDecoded DecodeShuangpin(std::string_view keys);
 
-// A lone prefix is still ordinary input. The prefix only becomes a command
-// once there is an initial to send to the full-pinyin engine.
+// Reserve one- to three-key o codes for table shortcuts. The optional op
+// prefix still accepts a single initial.
 inline bool HasInitialsPrefix(std::string_view keys, std::string_view prefix) {
-    return !prefix.empty() && keys.size() > prefix.size() && keys.starts_with(prefix);
+    const std::size_t min_initials = prefix == "o" ? 3 : 1;
+    return !prefix.empty() && keys.starts_with(prefix) && keys.size() >= prefix.size() + min_initials;
 }
 
 // A fifth key can filter a four-key word or continue an explicit sentence.

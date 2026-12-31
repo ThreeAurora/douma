@@ -104,6 +104,7 @@ private:
     void EnqueueSingleVk(WORD vk);
     std::string FullPinyinSpelling() const;
     void NotifyFlush();
+    bool HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down);
 
     HostConfig config_;
     core::Scheme scheme_ = core::DefaultJdeScheme();
@@ -122,7 +123,8 @@ private:
     std::string sent_host_;
     bool bridge_active_ = false;
     std::uint64_t epoch_ = 1;
-    std::uint64_t raw_start_hook_calls_ = 0;
+    HWND composition_field_ = nullptr;
+    WORD deferred_shift_ = 0;
     bool shift_down_ = false;
     bool shift_chord_ = false;
     bool semicolon_apostrophe_ = true;

@@ -10,22 +10,22 @@
 
 ## 下载与安装
 
-豆码 `v0.1.0-beta.2` 适配下表中的版本。官网会更新安装包，下载前请核对版本号。
+[豆码 v1.0.0 正式版](https://github.com/ThreeAurora/douma/releases/tag/v1.0.0) 支持下列豆包输入法版本。下载前请核对版本号。
 
 | 设备 | 豆包输入法 | 安装方式 |
 |---|---|---|
-| Windows x64 电脑 | 1.2.0.15 | 已有豆包输入法时，以管理员身份运行 `Douma.exe`。首次安装也可选择整合安装包。 |
+| Windows x64 电脑 | 1.2.2.16、1.2.0.15 | 已安装豆包时，下载 [Douma.exe](https://github.com/ThreeAurora/douma/releases/download/v1.0.0/Douma.exe)，以管理员身份运行。整合安装包自带豆包 1.2.0.15。 |
 | Android ARM64 手机 | 1.5.10 | 安装 `Douma-android-arm64.apk`，需要 LSPosed 或 NPatch 等模块环境。 |
 
-**Windows 版豆包 1.2.2.16** 请使用当前源码构建的 `Douma.exe`。以管理员身份启动，切到豆包中文，直接输入 `jde`，按空格即可打出“简单鹤”。[常驻版用法](docs/guide.md#windows-x64) · [实测记录](docs/official.md#windows-12216-常驻版)
+**电脑上试打**　退出旧版豆码，启动新版后切到豆包中文。输入 `jde` 按空格打出“简单鹤”，输入 `github` 轻按 Shift 打出英文 `github`。[常驻版用法](docs/guide.md#windows-x64) · [实测记录](docs/official.md#windows-12216-常驻版)
 
 ## 用三个字母打出“马上到”
 
 在 `custom_entries.txt` 里加一行 `msd 马上到`。保存并重新加载后，在聊天框输入 `msd`，就能从候选栏里选出“马上到”。[添加自定义词条](docs/guide.md#添加自定义词条) · [示例码表](examples/profile/)
 
-## 当前源码中的新功能
+## v1.0.0 常用功能
 
 - **方案与个人词库**　调整单个候选的位置，隐藏生僻词，或用 `.douma` 文件在电脑和手机之间迁移整套方案。[管理方案](docs/guide.md#方案与个人词库)
-- **Windows 双拼简句**　把豆包设为全拼，按小鹤双拼打字。`bczi` 查 `baozi`，`obz` 按声母查 `bz`。长句支持自动识别简拼，也可以试用双拼和简拼混输。[试用方式与验证范围](docs/pinyin.md)
+- **Windows 双拼简句**　把豆包设为全拼，按小鹤双拼打字。`bczi` 查 `baozi`，`o` 后输满三个声母才开始简句，如 `owjt` 查 `wjt`。长句支持自动识别简拼，也可以试用双拼和简拼混输。[试用方式与验证范围](docs/pinyin.md)
 
 豆码由社区独立开发，供个人学习和使用。[使用与开发指南](docs/guide.md) · [开发路线图](ROADMAP.md)

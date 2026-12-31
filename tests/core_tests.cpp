@@ -539,18 +539,21 @@ void TestShuangpinAbbreviatedSentenceBridge() {
     EXPECT(ExpandForFullPinyin("bzbczi", alias, true, 4, "", true, true).mode
            == ExpansionMode::InitialsSentence);
 
-    // A leading o forces one initial per key, even for valid pairs/aliases.
+    // The third initial after o switches the entire query, including earlier keys.
+    EXPECT(!HasInitialsPrefix("owj", "o") && HasInitialsPrefix("owjt", "o"));
+    EXPECT(ExpandForFullPinyin("o!", alias).mode == ExpansionMode::None);
+    EXPECT(ExpandForFullPinyin("ovu", alias).letters == "ovu");
     const auto initials = ExpandForFullPinyin("ovui", alias);
     EXPECT(initials.mode == ExpansionMode::InitialsSentence);
     EXPECT(initials.syllables == "zh'sh'ch" && initials.letters == "zhshch");
-    EXPECT(ExpandForFullPinyin("owm", alias).letters == "wm");
+    EXPECT(ExpandForFullPinyin("owm", alias).letters == "owm");
     EXPECT(ExpandForFullPinyin("owjyglz", alias).letters == "wjyglz");
     EXPECT(ExpandForFullPinyin("ovyuma", alias).letters == "zhyshma");
     EXPECT(ExpandForFullPinyin("obxo", alias).letters == "bxo");
     EXPECT(ExpandForFullPinyin("ouiui", alias).letters == "shchshch");
-    EXPECT(ExpandForFullPinyin("ou", alias).letters == "sh");
+    EXPECT(ExpandForFullPinyin("ou", alias).letters == "ou");
     EXPECT(ExpandForFullPinyin("o", alias).letters == "o");
-    EXPECT(ExpandForFullPinyin("oo", alias).letters == "o");
+    EXPECT(ExpandForFullPinyin("oo", alias).letters == "oo");
     EXPECT(ExpandForFullPinyin("wo", alias).letters == "wo");
     EXPECT(ExpandForFullPinyin("o!a", alias).mode == ExpansionMode::None);
     EXPECT(ExpandForFullPinyin("ksgeyih", alias).letters == "konggeyih");

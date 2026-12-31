@@ -44,11 +44,16 @@ HWND FocusedField() {
     return GetGUIThreadInfo(0, &info) ? info.hwndFocus : nullptr;
 }
 
+INPUT KeyDown(WORD vk) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = vk;
+    input.ki.dwExtraInfo = kDoumaSyntheticTag;
+    return input;
+}
+
 void AppendVkPair(std::vector<INPUT>& inputs, WORD vk) {
-    INPUT down{};
-    down.type = INPUT_KEYBOARD;
-    down.ki.wVk = vk;
-    down.ki.dwExtraInfo = kDoumaSyntheticTag;
+    const INPUT down = KeyDown(vk);
     INPUT up = down;
     up.ki.dwFlags = KEYEVENTF_KEYUP;
     inputs.push_back(down);
@@ -383,18 +388,19 @@ void HostRuntime::PublishRaw(bool bump_epoch) {
 }
 
 void HostRuntime::ResetRaw() {
+    deferred_shift_ = 0;
     sent_host_.clear();
     bridge_active_ = false;
     if (!raw_.empty()) {
         raw_.clear();
-        raw_start_hook_calls_ = shared_ ? shared_->hook_calls.load(std::memory_order_relaxed) : 0;
+        composition_field_ = nullptr;
         PublishRaw(true);
     }
 }
 
 bool HostRuntime::IsDoubaoActivelyComposing() const {
-    if (!shared_ || raw_.empty()) return false;
-    return shared_->hook_calls.load(std::memory_order_relaxed) > raw_start_hook_calls_;
+    return shared_ && !raw_.empty() && composition_field_ && composition_field_ == FocusedField() &&
+           shared_->composing_epoch.load(std::memory_order_acquire) == epoch_;
 }
 
 bool HostRuntime::IsForegroundChineseIme() {
@@ -479,6 +485,55 @@ std::string HostRuntime::FullPinyinSpelling() const {
     return expansion.letters.empty() ? raw_ : std::move(expansion.letters);
 }
 
+// A Shift tap commits Doubao's current spelling on key-up. When the spelling
+// changed, defer Shift until we know whether this is a tap or a shortcut.
+bool HostRuntime::HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down) {
+    const WORD vk = static_cast<WORD>(key.vkCode);
+    if (!deferred_shift_) {
+        if (!down || (vk != VK_LSHIFT && vk != VK_RSHIFT) || shift_down_ ||
+            raw_ == sent_host_ || !IsDoubaoActivelyComposing() || !IsForegroundChineseIme()) {
+            return false;
+        }
+        deferred_shift_ = vk;
+        return true;
+    }
+    if (vk == deferred_shift_ && down) return true;
+    if (vk != deferred_shift_ && !down) return false;
+
+    const WORD shift = deferred_shift_;
+    deferred_shift_ = 0;
+    std::vector<INPUT> inputs;
+    if (down) {
+        // Replay both downs together. Physical releases still pass through.
+        inputs.push_back(KeyDown(shift));
+        INPUT next = KeyDown(vk);
+        next.ki.wScan = static_cast<WORD>(key.scanCode);
+        if (key.flags & LLKHF_EXTENDED) next.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        inputs.push_back(next);
+    } else {
+        if (!IsDoubaoActivelyComposing() || !IsForegroundChineseIme()) {
+            ResetRaw();
+            return true;
+        }
+        // The original keys below already include any unflushed spelling edits.
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            pending_ops_.clear();
+        }
+        // Cancel only the live composition. Let Doubao commit the original
+        // keys and perform its own configured Chinese/English switch.
+        AppendVkPair(inputs, VK_ESCAPE);
+        for (const char ch : raw_) AppendVkPair(inputs, static_cast<WORD>('A' + ch - 'a'));
+        AppendVkPair(inputs, shift);
+    }
+    const HWND field = composition_field_;
+    ResetRaw();
+    if (field != FocusedField()) return !down;
+    const UINT sent = SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    // If only the modifier reached the queue, pass the shortcut key through.
+    return down ? sent == inputs.size() : sent != 0;
+}
+
 LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam) {
     auto* self = instance_;
     if (code == HC_ACTION && self && self->shared_ &&
@@ -490,6 +545,7 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
         const bool is_up = (wparam == WM_KEYUP || wparam == WM_SYSKEYUP);
 
         if (!is_our_synthetic) {
+            if (self->HandleDeferredShift(*kb, is_down)) return 1;
             const DWORD vk = kb->vkCode;
             const bool is_shift_key = (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT);
 
@@ -516,6 +572,9 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                 const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                 const bool caps_lock = (GetKeyState(VK_CAPITAL) & 1) != 0;
 
+                if (!self->raw_.empty() && !self->IsDoubaoActivelyComposing()) {
+                    self->ResetRaw();
+                }
                 if (ctrl || alt || win || vk == VK_CAPITAL) {
                     self->ResetRaw();
                 } else if (vk >= 'A' && vk <= 'Z') {
@@ -525,39 +584,35 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                         const char ch = static_cast<char>('a' + (vk - 'A'));
                         const bool first_key = self->raw_.empty();
                         if (first_key) {
-                            self->raw_start_hook_calls_ =
-                                self->shared_->hook_calls.load(std::memory_order_relaxed);
-                            self->bridge_active_ =
-                                self->config_.full_pinyin_bridge && IsForegroundChineseIme();
-                            self->sent_host_.clear();
-                        } else if (self->bridge_active_ && !self->IsDoubaoActivelyComposing()) {
-                            // Doubao did not compose key #1 (e.g. English mode in sandboxed app).
-                            self->bridge_active_ = false;
-                            self->sent_host_.clear();
+                            // Several Chinese IMEs share the same HKL. Let the first key
+                            // through verbatim until Doubao confirms this composition.
+                            if (!IsForegroundChineseIme()) {
+                                return CallNextHookEx(self->kb_hook_, code, wparam, lparam);
+                            }
+                            self->composition_field_ = FocusedField();
+                            self->bridge_active_ = self->config_.full_pinyin_bridge;
+                            self->sent_host_.assign(1, ch);
                         }
 
                         self->raw_.push_back(ch);
                         self->PublishRaw(false);
 
-                        if (self->bridge_active_) {
-                            const auto target = self->FullPinyinSpelling();
-                            // Fast path: if first key expands to itself (23/26 letters),
-                            // let the original keystroke pass through with zero latency!
-                            if (first_key && target.size() == 1 && target[0] == ch) {
-                                self->sent_host_ = target;
-                            } else {
-                                self->EnqueueDiff(target);
-                                return 1;
-                            }
-                        } else if (self->scheme_.alias_remap_input_keys && self->raw_.size() % 2 == 0 &&
-                                   self->IsDoubaoActivelyComposing()) {
-                            // Keep the original pair for the table. Only Doubao receives the alias.
-                            const char mapped = AliasEngine(self->scheme_).MapFullCode(self->raw_).back();
+                        if (self->bridge_active_ && !first_key) {
+                            self->EnqueueDiff(self->FullPinyinSpelling());
+                            return 1;
+                        } else if (!first_key) {
+                            // Track aliases as well, so Shift can restore xo after xq.
+                            const bool remap = self->scheme_.alias_remap_input_keys && self->raw_.size() % 2 == 0;
+                            const char mapped = remap ? AliasEngine(self->scheme_).MapFullCode(self->raw_).back() : ch;
+                            self->sent_host_.push_back(mapped);
                             if (mapped != ch && mapped >= 'a' && mapped <= 'z') {
                                 self->EnqueueSingleVk(static_cast<WORD>('A' + mapped - 'a'));
                                 return 1;
                             }
                         }
+                    } else {
+                        // A truncated prefix must never replace a longer composition.
+                        self->ResetRaw();
                     }
                 } else if (vk == VK_BACK) {
                     if (!self->raw_.empty()) {
@@ -574,6 +629,7 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                             self->EnqueueDiff(target);
                             return 1;
                         }
+                        self->sent_host_.pop_back();
                         self->PublishRaw(self->raw_.empty());
                     }
                 } else if (self->semicolon_apostrophe_ && !shift &&

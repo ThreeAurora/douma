@@ -8,7 +8,7 @@ namespace douma::windows::host {
 inline constexpr wchar_t kSharedMemName[] = L"Local\\DoumaSharedState_v1";
 inline constexpr wchar_t kUnloadEventName[] = L"Local\\DoumaUnloadEvent_v1";
 inline constexpr std::uint32_t kSharedMagic = 0x444D4131u;  // "DMA1"
-inline constexpr std::uint32_t kSharedVersion = 2u;
+inline constexpr std::uint32_t kSharedVersion = 3u;
 
 // Fixed-size POD shared between DoumaHost.exe (single session/key tracker) and
 // douma_service_hook.dll (running inside ImeService.exe).
@@ -42,6 +42,7 @@ struct alignas(64) SharedState {
     std::atomic<std::uint64_t> hook_calls;
     std::atomic<std::uint64_t> injected_candidates;
     std::atomic<std::uint64_t> last_page_total;
+    std::atomic<std::uint64_t> composing_epoch;  // Doubao returned candidates for this session.
 };
 
 enum HookStatus : std::uint32_t {
