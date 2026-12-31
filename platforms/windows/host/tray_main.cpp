@@ -7,6 +7,7 @@
 #include <shellapi.h>
 
 #include "host_runtime.h"
+#include "app_icon.h"
 #include "core/profile_library.h"
 
 void ShowProfileDialog(const std::filesystem::path&, douma::windows::host::HostRuntime&);
@@ -375,7 +376,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int) {
     g_nid.uID = 1;
     g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_nid.uCallbackMessage = kWmTray;
-    g_nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    g_nid.hIcon = DoumaIcon(true);
     std::wcsncpy(g_nid.szTip, L"豆码 Douma", 127);
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 

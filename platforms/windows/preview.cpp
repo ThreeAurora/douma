@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <imm.h>
+#include "app_icon.h"
 #include "input_adapter.h"
 #include "preview_tsf.h"
 #include "core/profile.h"
@@ -459,6 +460,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     WNDCLASSW cls{};
     cls.hInstance = instance;
+    cls.hIcon = DoumaIcon(false);
     cls.lpfnWndProc = Window;
     cls.lpszClassName = L"DoumaPreview";
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);

@@ -39,12 +39,16 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
     add_executable(replay_windows EXCLUDE_FROM_ALL tools/replay_windows.cpp)
     target_link_libraries(replay_windows PRIVATE douma::windows)
     if(WIN32 AND DOUMA_WINDOWS_ADAPTER)
-        add_executable(DoumaPinyin WIN32 platforms/windows/native_pinyin.cpp)
+        set(DOUMA_ICON_RC platforms/windows/app_icon.rc)
+        set_source_files_properties(${DOUMA_ICON_RC} PROPERTIES
+            INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows"
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/app.ico")
+        add_executable(DoumaPinyin WIN32 platforms/windows/native_pinyin.cpp ${DOUMA_ICON_RC})
         target_link_libraries(DoumaPinyin PRIVATE douma::core user32 imm32 shell32 gdi32)
         if(MINGW AND NOT DOUMA_ZIG_TOOLCHAIN)
             target_link_options(DoumaPinyin PRIVATE -static -static-libgcc -static-libstdc++)
         endif()
-        add_executable(DoumaPreview WIN32 platforms/windows/preview.cpp platforms/windows/preview_tsf.cpp)
+        add_executable(DoumaPreview WIN32 platforms/windows/preview.cpp platforms/windows/preview_tsf.cpp ${DOUMA_ICON_RC})
         target_link_libraries(DoumaPreview PRIVATE douma::windows imm32 comdlg32 gdi32 user32 ole32 oleaut32 uuid)
         if(MINGW AND NOT DOUMA_ZIG_TOOLCHAIN)
             target_link_options(DoumaPreview PRIVATE -static -static-libgcc -static-libstdc++)
@@ -88,6 +92,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
                 OUTPUT "${DOUMA_TRAY_RES}"
                 COMMAND "${CMAKE_RC_COMPILER}"
                     -I "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows"
                     -I "${CMAKE_BINARY_DIR}"
                     -I "${DOUMA_EMBED_DATA_DIR}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host/douma_tray.rc"
@@ -96,6 +101,9 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
                     douma_service_hook
                     "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host/douma_tray.rc"
                     "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/host/douma.manifest"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/app_icon.rc"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/app_icon.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platforms/windows/app.ico"
                     "${DOUMA_EMBED_DATA_DIR}/code_table.txt"
                     "${DOUMA_EMBED_DATA_DIR}/aux1.tsv"
                 COMMENT "Compiling embedded resources for single-file Douma.exe")

@@ -1,4 +1,5 @@
 #include "host_runtime.h"
+#include "app_icon.h"
 #include "core/profile_library.h"
 #include <commdlg.h>
 #include <sstream>
@@ -171,6 +172,8 @@ INT_PTR CALLBACK OnDialog(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_INITDIALOG) {
         state = reinterpret_cast<Dialog*>(lp);
         state->window = window;
+        SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(DoumaIcon(false)));
+        SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(DoumaIcon(true)));
         SetWindowLongPtrW(window, DWLP_USER, lp);
         SendDlgItemMessageW(window, 309, EM_SETLIMITTEXT, 8 * 1024 * 1024, 0);
         state->Refresh();

@@ -7,6 +7,7 @@
 #include <imm.h>
 #include <shellapi.h>
 
+#include "app_icon.h"
 #include "core/shuangpin.h"
 
 #include <algorithm>
@@ -53,7 +54,7 @@ bool AddIcon(HWND bar) {
     tray.hWnd = bar;
     tray.uID = 1;
     tray.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
-    tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    tray.hIcon = DoumaIcon(true);
     tray.uCallbackMessage = kTray;
     lstrcpynW(tray.szTip, L"豆码 · Ctrl + 分号  输入双拼，右键退出", ARRAYSIZE(tray.szTip));
     return Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
