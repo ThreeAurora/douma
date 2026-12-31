@@ -173,8 +173,13 @@ int main() {
     // Diagnostics captured events without storing any text fields.
     CHECK(!events.empty());
 
-    // Exact Doubao 1.2.0.15 PE identity check.
-    const auto* prof = douma::windows::host::MatchExactDoubaoPe(0x6b24ed48u, 0x027b8000u);
+    // Mixing fields from different Doubao builds must never select a profile.
+    using douma::windows::host::MatchExactDoubaoPe;
+    const auto* prof = MatchExactDoubaoPe(0x6b24ed48u, 0x027b8000u);
     CHECK(prof != nullptr && prof->ranked_result_offset == 0x3b8u);
-    CHECK(douma::windows::host::MatchExactDoubaoPe(0x6b0174c1u, 0x02092000u) == nullptr);
+    const auto* current = MatchExactDoubaoPe(0x6b3495a5u, 0x02897000u);
+    CHECK(current && std::string_view(current->version_name) == "1.2.2.16");
+    CHECK(!MatchExactDoubaoPe(current->timestamp, prof->image_size));
+    CHECK(!MatchExactDoubaoPe(prof->timestamp, current->image_size));
+    CHECK(MatchExactDoubaoPe(0x6b0174c1u, 0x02092000u) == nullptr);
 }

@@ -138,7 +138,7 @@ bool ReadCandidateTextUtf8(const void* cand, std::string& out) {
 }
 
 bool ReadRawSnapshot(std::string& raw_out, std::uint64_t& epoch_out, bool& enabled_out,
-                     bool& single_char_out) {
+                     bool& single_char_out, bool& bridge_out) {
     if (!g_shared || g_shared->magic != kSharedMagic || g_shared->version != kSharedVersion) {
         return false;
     }
@@ -151,6 +151,7 @@ bool ReadRawSnapshot(std::string& raw_out, std::uint64_t& epoch_out, bool& enabl
         if (s1 & 1u) continue;
         const std::uint32_t len = g_shared->raw_len;
         const std::uint64_t epoch = g_shared->session_epoch;
+        const bool bridge = g_shared->full_pinyin_bridge != 0;
         char buf[64]{};
         if (len < sizeof(buf)) {
             std::memcpy(buf, g_shared->raw_code, len);
@@ -161,6 +162,7 @@ bool ReadRawSnapshot(std::string& raw_out, std::uint64_t& epoch_out, bool& enabl
             if (len == 0 || len >= sizeof(buf)) return false;
             raw_out.assign(buf, len);
             epoch_out = epoch;
+            bridge_out = bridge;
             return true;
         }
     }
@@ -201,7 +203,8 @@ void InjectDoumaCandidates(void* ranked_result) {
     std::uint64_t epoch = 0;
     bool enabled = false;
     bool single_char = false;
-    if (!ReadRawSnapshot(raw, epoch, enabled, single_char) || raw.empty()) return;
+    bool bridge = false;
+    if (!ReadRawSnapshot(raw, epoch, enabled, single_char, bridge) || raw.empty()) return;
 
     // Read current native candidate pointers directly from ranked_result (+0x08 / +0x10).
     const auto* rr = static_cast<const std::uint8_t*>(ranked_result);
@@ -212,7 +215,8 @@ void InjectDoumaCandidates(void* ranked_result) {
     if (!begin || end < begin) return;
 
     const std::size_t native_count = static_cast<std::size_t>(end - begin);
-    if (native_count > 512) return;
+    constexpr std::size_t max_ranked = 512;
+    if (native_count > max_ranked) return;
 
     std::vector<std::string> native_words;
     native_words.reserve(native_count < 32 ? native_count : 32);
@@ -222,7 +226,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     for (std::size_t i = 0; i < native_count && i < 32; ++i) {
         std::string w;
         // Never compact unreadable slots: every index must still refer to its original object.
-        if (!ReadCandidateTextUtf8(begin[i], w)) return;
+        if (!ReadCandidateTextUtf8(begin[i], w) && i == 0) return;
         native_words.push_back(std::move(w));
     }
 
@@ -256,12 +260,23 @@ void InjectDoumaCandidates(void* ranked_result) {
         req.native_first_text = native_words.front();
     }
     req.cached_native_words = std::move(cached_native);
-    req.expanded = false;
+    // The native list can span several pages. Keep the short-code limit, but
+    // let MergeCandidates move overflow (e.g. ⑨ and ⑩) past the native first word.
+    req.expanded = true;
 
-    const CandidatePipeline pipeline(data->scheme, data->table, &data->aux, nullptr);
+    auto scheme = data->scheme;
+    scheme.full_pinyin_bridge = bridge;
+    const CandidatePipeline pipeline(scheme, data->table, &data->aux, nullptr);
     auto plan = pipeline.Evaluate(req);
+    // A personal table can have arbitrarily many words at one code. Respect
+    // the same native list bound when adding entries as when reading them.
+    if (plan.items.size() > max_ranked - native_count) plan.items.resize(max_ranked - native_count);
     if (plan.items.empty()) return;
-    auto choices = MergeCandidates({raw, std::move(native_words)}, std::move(plan), req.page_size);
+    Snapshot snapshot{raw, std::move(native_words)};
+    // A matching two-character native word may consume just the first two
+    // syllables (shi'shi'c). The table selection must consume the auxiliary key too.
+    if (plan.aux_mode) snapshot.kinds.assign(snapshot.words.size(), NativeKind::Partial);
+    auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
 
     // Move matching native objects with their metadata intact, before any insert
     // can reallocate the host vector. Leave the unread tail completely untouched.

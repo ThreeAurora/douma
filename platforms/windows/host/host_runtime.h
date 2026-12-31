@@ -2,7 +2,9 @@
 
 #define UNICODE
 #define _UNICODE
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
 #include "core/scheme.h"
@@ -64,6 +66,7 @@ public:
     // Runtime controls (safe to call from tray UI thread).
     void SetEnabled(bool enabled);
     bool Enabled() const;
+    const std::wstring& AttachedVersion() const { return attached_version_; }
     void SetSingleCharMode(bool single_char);
     bool SingleCharMode() const;
     void SetFullPinyinBridge(bool enabled);
@@ -84,6 +87,7 @@ public:
 
 private:
     struct PendingOp {
+        HWND field = nullptr;
         std::size_t backspaces = 0;
         std::string letters;
     };
@@ -98,6 +102,7 @@ private:
     bool IsDoubaoActivelyComposing() const;
     void EnqueueDiff(const std::string& target_host);
     void EnqueueSingleVk(WORD vk);
+    std::string FullPinyinSpelling() const;
     void NotifyFlush();
 
     HostConfig config_;
@@ -111,6 +116,7 @@ private:
     HWND notify_hwnd_ = nullptr;
     DWORD owner_thread_id_ = 0;
     DWORD attached_pid_ = 0;
+    std::wstring attached_version_;
 
     std::string raw_;
     std::string sent_host_;

@@ -8,7 +8,7 @@ namespace douma::windows::host {
 inline constexpr wchar_t kSharedMemName[] = L"Local\\DoumaSharedState_v1";
 inline constexpr wchar_t kUnloadEventName[] = L"Local\\DoumaUnloadEvent_v1";
 inline constexpr std::uint32_t kSharedMagic = 0x444D4131u;  // "DMA1"
-inline constexpr std::uint32_t kSharedVersion = 1u;
+inline constexpr std::uint32_t kSharedVersion = 2u;
 
 // Fixed-size POD shared between DoumaHost.exe (single session/key tracker) and
 // douma_service_hook.dll (running inside ImeService.exe).
@@ -28,6 +28,7 @@ struct alignas(64) SharedState {
     std::atomic<std::uint64_t> raw_seq;
     std::uint64_t session_epoch;  // increments on focus change / cancel / commit
     std::uint32_t raw_len;
+    std::uint32_t full_pinyin_bridge;  // Effective mode of this composition, including tray changes.
     char raw_code[64];
 
     // UTF-8 file paths (null-terminated) for table, aux1.tsv, and optional scheme.ini.

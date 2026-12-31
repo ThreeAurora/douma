@@ -1,4 +1,4 @@
-// Douma.exe — Single-file self-contained Windows system tray host for Doubao 1.2.0.15.
+// Douma.exe — Single-file self-contained Windows system tray host for Doubao IME.
 // Embeds douma_service_hook.dll, code_table.txt, aux1.tsv, and UAC manifest.
 #define UNICODE
 #define _UNICODE
@@ -47,7 +47,7 @@ HostRuntime g_runtime;
 NOTIFYICONDATAW g_nid{};
 std::filesystem::path g_runtime_dir;
 std::filesystem::path g_data_dir;
-std::wstring g_status_text = L"状态：正在连接豆包 1.2.0.15…";
+std::wstring g_status_text = L"状态：正在连接豆包输入法…";
 
 bool ExtractResourceToFile(UINT res_id, const std::filesystem::path& dest, bool overwrite) {
     if (!overwrite && std::filesystem::exists(dest)) return true;
@@ -164,7 +164,7 @@ void PollAttach() {
     switch (res) {
         case AttachResult::Attached:
         case AttachResult::AlreadyAttached:
-            g_status_text = L"状态：已挂接豆包 1.2.0.15";
+            g_status_text = L"状态：已挂接豆包 " + g_runtime.AttachedVersion();
             break;
         case AttachResult::ImeNotRunning:
             g_status_text = L"状态：等待豆包输入法启动…";
@@ -321,8 +321,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int) {
     const auto aux_path = g_data_dir / L"aux1.tsv";
     const auto scheme_path = g_data_dir / L"scheme.ini";
 
-    // Always refresh DLL (try overwrite; if locked by an older session, keep existing).
-    ExtractResourceToFile(kResDll, dll_path, true);
+    // A locked older DLL may implement a different host protocol.
+    if (!ExtractResourceToFile(kResDll, dll_path, true)) {
+        MessageBoxW(nullptr, L"无法更新豆码组件，请退出旧版豆码后重试。", L"豆码", MB_OK | MB_ICONERROR);
+        CloseHandle(mutex);
+        return 1;
+    }
     // Preserve user edits to code_table.txt / aux1.tsv if already present.
     ExtractResourceToFile(kResCodeTable, table_path, false);
     ExtractResourceToFile(kResAuxTable, aux_path, false);

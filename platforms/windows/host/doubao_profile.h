@@ -11,7 +11,7 @@ struct DoubaoProfile {
     std::uint32_t timestamp = 0;
     std::uint32_t image_size = 0;
 
-    // 5-byte `call rel32` instruction inside Engine::UpdateResult (0x8c01a0)
+    // 5-byte `call rel32` instruction inside Engine::UpdateResult
     // right after ApplyPinDeleteToResult and right before copying ranked_result
     // into the visible candidate page buffer.
     std::uint32_t hook_call_rva = 0;
@@ -66,10 +66,27 @@ inline constexpr DoubaoProfile ProfileV12015() {
     return p;
 }
 
+inline constexpr DoubaoProfile ProfileV12216() {
+    // Same ranked list and candidate text layout, different 1.2.2.16 functions.
+    auto p = ProfileV12015();
+    p.version_name = "1.2.2.16";
+    p.timestamp = 0x6b3495a5u;
+    p.image_size = 0x02897000u;
+    p.hook_call_rva = 0x00902037u;
+    p.expected_call_bytes = {0xe8u, 0x44u, 0x0bu, 0x22u, 0x00u};
+    p.original_callee_rva = 0x00b22b80u;
+    p.insert_candidate_rva = 0x00b21f20u;
+    p.candidate_count_rva = 0x00b21e80u;
+    p.assign_wide_rva = 0x007504e0u;
+    p.clone_syllables_rva = 0x00a31460u;
+    p.make_phrase_rva = 0x00a36d50u;
+    return p;
+}
+
 inline const DoubaoProfile* MatchExactDoubaoPe(std::uint32_t timestamp, std::uint32_t image_size) {
-    static constexpr DoubaoProfile kV12015 = ProfileV12015();
-    if (timestamp == kV12015.timestamp && image_size == kV12015.image_size) {
-        return &kV12015;
+    static constexpr std::array profiles{ProfileV12015(), ProfileV12216()};
+    for (const auto& profile : profiles) {
+        if (timestamp == profile.timestamp && image_size == profile.image_size) return &profile;
     }
     return nullptr;
 }

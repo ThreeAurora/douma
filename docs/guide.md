@@ -10,7 +10,13 @@
 
 ### Windows x64
 
-在[豆包输入法官网](https://ime.doubao.com/pc)选择 **Windows 版**，即可下载官方最新版。豆码常驻版目前适配 **1.2.0.15**。使用 **1.2.2.16** 时，可在源码版 `DoumaPreview.exe` 的输入框试用双拼转全拼，常驻功能仍待适配。[查看实测范围](official.md#windows-12216-候选读取)
+在[豆包输入法官网](https://ime.doubao.com/pc)选择 **Windows 版**，即可下载官方最新版。当前源码构建的常驻版支持 **1.2.2.16** 和 **1.2.0.15**。发布页的 `v0.1.0-beta.2` 适配 **1.2.0.15**。[查看实测范围](official.md#windows-12216-常驻版)
+
+1. 退出旧版豆码或豆包简单鹤，以管理员身份启动 `Douma.exe`。右键系统托盘里的豆码图标，查看“已挂接豆包”和实际版本号。
+2. 在要打字的窗口切到豆包中文，输入 `jde`，按空格选“简单鹤”。输入 `jd` 后，分号选“见到”，单引号选“觉得”。组码期间按 Tab 翻到下一页。
+3. 使用豆包小鹤双拼时保持默认设置。豆包设为全拼、想按小鹤双拼打长句时，在豆码托盘勾选“全拼简句模式”，试打 `nihc` 和 `owm`。[简句用法](pinyin.md)
+
+使用已发布的测试版时，按对应版本安装。
 
 - 已安装豆包输入法 **1.2.0.15** 时，以管理员身份运行 `Douma.exe`，在系统托盘中管理豆码。
 - 首次安装可选 `DoubaoIME_Douma_Installer_1.2.0.15.exe`，一起安装豆包输入法和豆码。整合安装包由社区重新打包，原厂数字签名已移除，校验值见同一发布页的 `SHA256SUMS.txt`。
@@ -112,7 +118,7 @@ msd 马上到
 | | Windows | Android |
 |---|---|---|
 | 宿主 | `Douma.exe` 单文件托盘（内嵌 hook DLL、码表资源、UAC 清单）。另可从源码构建控制台版 `DoumaHost.exe` | 独立 Xposed / LSPosed / NPatch 模块 `Douma-android-arm64.apk`（含 `libdouma_android.so`、内置简单鹤码表与状态自检页）。另提供基于 NPatch CLI 的整合版构建脚本与受控 CI 流水线 |
-| 适配版本 | 豆包输入法 **1.2.0.15**（精确匹配 PE `timestamp 0x6b24ed48` 和 `SizeOfImage 0x027b8000`） | 豆包输入法 **1.5.10** 的 `KeyboardJni` / `InputConnectionWrapper` 布局 |
+| 适配版本 | 豆包输入法 **1.2.0.15**、**1.2.2.16**（按版本精确匹配，见 [版本表](../platforms/windows/host/doubao_profile.h)） | 豆包输入法 **1.5.10** 的 `KeyboardJni` / `InputConnectionWrapper` 布局 |
 | 挂接方式 | 把 `douma_service_hook.dll` 注入 `ImeService.exe`，在 `Engine::UpdateResult` 返回前向 `ranked_result` 插入码表候选 | Hook `KeyboardJni.notifyCandidateBarSnapshot`（改写候选数组及按下标对应的元数据数组）、`onCandidateBarItemButtonUp`、`onFunctionKeyUp`、`DoCommit`、`InputConnectionWrapper.commitText` |
 | 交互 | 托盘菜单支持启用/暂停、仅挂接单字、全拼简句模式、开机自启（计划任务）、方案与个人词库、重新加载码表、打开码表目录、退出 | 点击候选 / 空格 / 提交时把显示槽位映射回原生下标，或把自定义文字替换进 `DoCommit` / `commitText` |
 
@@ -146,7 +152,7 @@ std::vector<Choice> example() {
 以下路径均相对于仓库根目录。
 
 - `src/core/`、`src/common/` —— 跨平台核心（不依赖平台 API）
-- `platforms/windows/` —— Windows 适配库。`host/` 是托盘、运行时、服务端 hook 与 `doubao_profile.h`（1.2.0.15 档案）。`preview.cpp` 与 `preview_tsf.cpp` 实现预览窗口，`native_pinyin.cpp` 实现快捷键输入条。
+- `platforms/windows/` —— Windows 适配库。`host/` 是托盘、运行时、服务端 hook 与 `doubao_profile.h`（版本表）。`preview.cpp` 与 `preview_tsf.cpp` 实现预览窗口，`native_pinyin.cpp` 实现快捷键输入条。
 - `platforms/android/` —— Android 适配库、`douma_jni.cpp`、`java/com/douma/android/`（`DoumaCore`、`DoumaXposedEntry`、`DoumaStatusActivity`）、`build_apk.sh`
 - `tools/` —— `tsf_probe.cpp`（TSF 候选探针）、`embed_installer.py`（把 `Douma.exe` 嵌进官方安装器）、`android_manifest.py` / `sign_android_release.sh` / `verify_android_apk.py` / `build_android_integrated.sh`（Android 版本、签名、校验与整合打包）、`re/`（只读 PE 分析脚本）、`replay_windows.cpp`、`verify_win_exe.py` 等
 - `tests/` —— 核心、候选、会话、方案库、Windows 和 Android 适配层共六组 CTest，另有 Java 方案管理测试和 Android 发行脚本单测（`test_android_manifest.py`、`test_verify_android_apk.py`）。

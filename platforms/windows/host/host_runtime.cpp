@@ -39,6 +39,11 @@ void CopyUtf8Field(char* dst, std::size_t cap, const std::string& src) {
     dst[n] = '\0';
 }
 
+HWND FocusedField() {
+    GUITHREADINFO info{sizeof(info)};
+    return GetGUIThreadInfo(0, &info) ? info.hwndFocus : nullptr;
+}
+
 void AppendVkPair(std::vector<INPUT>& inputs, WORD vk) {
     INPUT down{};
     down.type = INPUT_KEYBOARD;
@@ -189,11 +194,14 @@ void HostRuntime::FlushPendingInputs() {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         ops.swap(pending_ops_);
     }
-    if (ops.empty()) return;
+    if (ops.empty() || !Enabled() || HookStatusCode() != kHookActive) return;
+    const auto field = FocusedField();
+    if (!field) return;
 
     std::vector<INPUT> inputs;
     inputs.reserve(32);
     for (const auto& op : ops) {
+        if (op.field != field) continue;
         for (std::size_t i = 0; i < op.backspaces; ++i) {
             AppendVkPair(inputs, VK_BACK);
         }
@@ -207,7 +215,7 @@ void HostRuntime::FlushPendingInputs() {
             }
         }
     }
-    if (!inputs.empty()) {
+    if (!inputs.empty() && field == FocusedField()) {
         SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     }
 }
@@ -220,8 +228,13 @@ AttachResult HostRuntime::EnsureAttached(DWORD& pid_out, DWORD& win32_err_out) {
     std::wstring ime_exe_path;
     const DWORD pid = FindImeServicePid(ime_exe_path);
     pid_out = pid;
-    if (!pid) {
+    if (pid != attached_pid_) {
+        ResetRaw();
+        shared_->hook_status.store(kHookInit, std::memory_order_release);
         attached_pid_ = 0;
+        attached_version_.clear();
+    }
+    if (!pid) {
         return AttachResult::ImeNotRunning;
     }
 
@@ -231,7 +244,7 @@ AttachResult HostRuntime::EnsureAttached(DWORD& pid_out, DWORD& win32_err_out) {
     }
 
     std::uint32_t ts = 0, img_size = 0;
-    if (!ime_exe_path.empty() && !VerifyPeFile(ime_exe_path, ts, img_size)) {
+    if (ime_exe_path.empty() || !VerifyPeFile(ime_exe_path, ts, img_size)) {
         shared_->hook_status.store(kHookVersionMismatch, std::memory_order_release);
         return AttachResult::VersionMismatch;
     }
@@ -259,6 +272,8 @@ AttachResult HostRuntime::EnsureAttached(DWORD& pid_out, DWORD& win32_err_out) {
                                               : AttachResult::HookActivateFailed;
     }
 
+    const std::string_view version = MatchExactDoubaoPe(ts, img_size)->version_name;
+    attached_version_.assign(version.begin(), version.end());
     attached_pid_ = pid;
     return AttachResult::Attached;
 }
@@ -361,6 +376,7 @@ void HostRuntime::PublishRaw(bool bump_epoch) {
     shared_->session_epoch = epoch_;
     const std::size_t len = raw_.size() < 63 ? raw_.size() : 63;
     shared_->raw_len = static_cast<std::uint32_t>(len);
+    shared_->full_pinyin_bridge = bridge_active_ ? 1u : 0u;
     if (len > 0) std::memcpy(shared_->raw_code, raw_.data(), len);
     shared_->raw_code[len] = '\0';
     shared_->raw_seq.store(seq + 2, std::memory_order_release);
@@ -429,6 +445,7 @@ void HostRuntime::EnqueueDiff(const std::string& target_host) {
     while (lcp < min_len && sent_host_[lcp] == target_host[lcp]) ++lcp;
 
     PendingOp op;
+    op.field = FocusedField();
     op.backspaces = sent_host_.size() - lcp;
     op.letters = target_host.substr(lcp);
     sent_host_ = target_host;
@@ -443,8 +460,9 @@ void HostRuntime::EnqueueDiff(const std::string& target_host) {
 
 void HostRuntime::EnqueueSingleVk(WORD vk) {
     PendingOp op;
-    if (vk == '2') op.letters = "2";
-    else if (vk == '3') op.letters = "3";
+    op.field = FocusedField();
+    if (vk >= 'A' && vk <= 'Z') op.letters.push_back(static_cast<char>('a' + vk - 'A'));
+    else if (vk == '2' || vk == '3') op.letters.push_back(static_cast<char>(vk));
     else if (vk == VK_OEM_PLUS) op.letters = "=";
     else return;
     {
@@ -454,10 +472,18 @@ void HostRuntime::EnqueueSingleVk(WORD vk) {
     NotifyFlush();
 }
 
+std::string HostRuntime::FullPinyinSpelling() const {
+    auto expansion = ExpandForFullPinyin(raw_, AliasEngine(scheme_), scheme_.aux_enabled,
+                                         scheme_.aux_base_len, scheme_.initials_prefix,
+                                         scheme_.single_letter_initials, scheme_.mixed_pinyin);
+    return expansion.letters.empty() ? raw_ : std::move(expansion.letters);
+}
+
 LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPARAM lparam) {
     auto* self = instance_;
     if (code == HC_ACTION && self && self->shared_ &&
-        self->shared_->enabled.load(std::memory_order_relaxed)) {
+        self->shared_->enabled.load(std::memory_order_relaxed) &&
+        self->shared_->hook_status.load(std::memory_order_acquire) == kHookActive) {
         const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         const bool is_our_synthetic = (kb->dwExtraInfo == kDoumaSyntheticTag);
         const bool is_down = (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN);
@@ -514,19 +540,21 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                         self->PublishRaw(false);
 
                         if (self->bridge_active_) {
-                            const AliasEngine aliases(self->scheme_);
-                            const auto exp = ExpandForFullPinyin(
-                                self->raw_, aliases, self->scheme_.aux_enabled,
-                                self->scheme_.aux_base_len, self->scheme_.initials_prefix,
-                                self->scheme_.single_letter_initials, self->scheme_.mixed_pinyin);
-                            const std::string target =
-                                exp.letters.empty() ? self->raw_ : exp.letters;
+                            const auto target = self->FullPinyinSpelling();
                             // Fast path: if first key expands to itself (23/26 letters),
                             // let the original keystroke pass through with zero latency!
                             if (first_key && target.size() == 1 && target[0] == ch) {
                                 self->sent_host_ = target;
                             } else {
                                 self->EnqueueDiff(target);
+                                return 1;
+                            }
+                        } else if (self->scheme_.alias_remap_input_keys && self->raw_.size() % 2 == 0 &&
+                                   self->IsDoubaoActivelyComposing()) {
+                            // Keep the original pair for the table. Only Doubao receives the alias.
+                            const char mapped = AliasEngine(self->scheme_).MapFullCode(self->raw_).back();
+                            if (mapped != ch && mapped >= 'a' && mapped <= 'z') {
+                                self->EnqueueSingleVk(static_cast<WORD>('A' + mapped - 'a'));
                                 return 1;
                             }
                         }
@@ -542,13 +570,7 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
                                 return 1;
                             }
                             self->PublishRaw(false);
-                            const AliasEngine aliases(self->scheme_);
-                            const auto exp = ExpandForFullPinyin(
-                                self->raw_, aliases, self->scheme_.aux_enabled,
-                                self->scheme_.aux_base_len, self->scheme_.initials_prefix,
-                                self->scheme_.single_letter_initials, self->scheme_.mixed_pinyin);
-                            const std::string target =
-                                exp.letters.empty() ? self->raw_ : exp.letters;
+                            const auto target = self->FullPinyinSpelling();
                             self->EnqueueDiff(target);
                             return 1;
                         }
@@ -636,7 +658,8 @@ bool HostRuntime::VerifyPeFile(const std::wstring& exe_path, std::uint32_t& ts_o
     in.seekg(dos.e_lfanew, std::ios::beg);
     IMAGE_NT_HEADERS64 nt{};
     in.read(reinterpret_cast<char*>(&nt), sizeof(nt));
-    if (!in || nt.Signature != IMAGE_NT_SIGNATURE) return false;
+    if (!in || nt.Signature != IMAGE_NT_SIGNATURE || nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return false;
     ts_out = nt.FileHeader.TimeDateStamp;
     size_out = nt.OptionalHeader.SizeOfImage;
     return MatchExactDoubaoPe(ts_out, size_out) != nullptr;

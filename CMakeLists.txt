@@ -78,7 +78,12 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
         if(EXISTS "${DOUMA_EMBED_DATA_DIR}/code_table.txt" AND EXISTS "${DOUMA_EMBED_DATA_DIR}/aux1.tsv")
             set(DOUMA_TRAY_RES "${CMAKE_BINARY_DIR}/douma_tray.res")
             set(DOUMA_TRAY_RES_OBJ "${CMAKE_BINARY_DIR}/douma_tray_res.obj")
-            find_program(LLVM_CVTRES llvm-cvtres)
+            if(MINGW AND NOT DOUMA_ZIG_TOOLCHAIN)
+                # windres chooses COFF for .obj, which the MinGW linker accepts directly.
+                set(DOUMA_TRAY_RES "${DOUMA_TRAY_RES_OBJ}")
+            else()
+                find_program(LLVM_CVTRES llvm-cvtres)
+            endif()
             add_custom_command(
                 OUTPUT "${DOUMA_TRAY_RES}"
                 COMMAND "${CMAKE_RC_COMPILER}"
@@ -94,7 +99,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
                     "${DOUMA_EMBED_DATA_DIR}/code_table.txt"
                     "${DOUMA_EMBED_DATA_DIR}/aux1.tsv"
                 COMMENT "Compiling embedded resources for single-file Douma.exe")
-            if(LLVM_CVTRES)
+            if(LLVM_CVTRES AND NOT DOUMA_TRAY_RES STREQUAL DOUMA_TRAY_RES_OBJ)
                 add_custom_command(
                     OUTPUT "${DOUMA_TRAY_RES_OBJ}"
                     COMMAND "${LLVM_CVTRES}" /MACHINE:X64 "/OUT:${DOUMA_TRAY_RES_OBJ}" "${DOUMA_TRAY_RES}"

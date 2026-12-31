@@ -17,7 +17,7 @@
 | Windows x64 电脑 | 1.2.0.15 | 已有豆包输入法时，以管理员身份运行 `Douma.exe`。首次安装也可选择整合安装包。 |
 | Android ARM64 手机 | 1.5.10 | 安装 `Douma-android-arm64.apk`，需要 LSPosed 或 NPatch 等模块环境。 |
 
-**已升级到 Windows 版豆包 1.2.2.16？** 当前源码的预览窗口已验证双拼转全拼、简句和混输，常驻版仍待适配。[查看实测记录](docs/official.md#windows-12216-候选读取)
+**Windows 版豆包 1.2.2.16** 请使用当前源码构建的 `Douma.exe`。以管理员身份启动，切到豆包中文，直接输入 `jde`，按空格即可打出“简单鹤”。[常驻版用法](docs/guide.md#windows-x64) · [实测记录](docs/official.md#windows-12216-常驻版)
 
 ## 用三个字母打出“马上到”
 

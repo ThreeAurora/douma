@@ -1,10 +1,11 @@
-// DoumaHost.exe — CLI launcher & diagnostic tool for Doubao 1.2.0.15.
+// DoumaHost.exe — CLI launcher & diagnostic tool for Doubao IME.
 #define UNICODE
 #define _UNICODE
 #define NOMINMAX
 #include <windows.h>
 
 #include "host_runtime.h"
+#include "doubao_profile.h"
 
 #include <atomic>
 #include <cstdio>
@@ -36,7 +37,7 @@ BOOL WINAPI ConsoleCtrlHandler(DWORD ctrl_type) {
 
 void PrintUsage() {
     std::printf("Usage: DoumaHost.exe [--table <path>] [--aux <path>] [--scheme <path>] "
-                "[--single-char] [--dry-run] [--unload]\n");
+                "[--single-char] [--full-pinyin] [--dry-run] [--unload]\n");
 }
 
 }  // namespace
@@ -106,12 +107,13 @@ int wmain(int argc, wchar_t** argv) {
             return 2;
         }
         std::uint32_t ts = 0, sz = 0;
-        if (!ime_path.empty() && !HostRuntime::VerifyPeFile(ime_path, ts, sz)) {
+        if (ime_path.empty() || !HostRuntime::VerifyPeFile(ime_path, ts, sz)) {
             std::printf("[DoumaHost] Unsupported Doubao version (ts=0x%08x, size=0x%08x).\n",
                         ts, sz);
             return 3;
         }
-        std::printf("[DoumaHost] Verified Doubao 1.2.0.15 ImeService.exe (PID=%lu). Dry run OK.\n",
+        std::printf("[DoumaHost] Verified Doubao %s ImeService.exe (PID=%lu). Dry run OK.\n",
+                    MatchExactDoubaoPe(ts, sz)->version_name,
                     static_cast<unsigned long>(pid));
         return 0;
     }
