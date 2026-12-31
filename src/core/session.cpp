@@ -17,7 +17,7 @@ InputSession::InputSession(std::shared_ptr<const Engine> engine, std::size_t pag
                            bool single_char)
     : engine_(std::move(engine)) {
     if (!engine_) throw std::invalid_argument("InputSession requires an engine");
-    query_.page_size = page_size && page_size <= 64 ? page_size : 9;
+    query_.page_size = NormalizePageSize(page_size);
     query_.single_char_mode = single_char;
 }
 
@@ -60,14 +60,13 @@ std::uint64_t InputSession::Edit(std::string code) {
         query_.aux_base = {};
     }
     query_.current = std::move(next);
-    const AliasEngine aliases(scheme);
     if (scheme.full_pinyin_bridge) {
-        host_ = ExpandForFullPinyin(raw(), aliases, scheme.aux_enabled, base,
+        host_ = ExpandForFullPinyin(raw(), scheme, scheme.aux_enabled, base,
                                     scheme.initials_prefix, scheme.single_letter_initials,
                                     scheme.mixed_pinyin).letters;
         if (host_.empty()) host_ = raw();
     } else {
-        host_ = scheme.alias_remap_input_keys ? aliases.MapFullCode(raw()) : raw();
+        host_ = scheme.alias_remap_input_keys ? MapFullCode(scheme, raw()) : raw();
     }
     Render();
     return RequestNative();

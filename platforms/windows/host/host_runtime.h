@@ -7,7 +7,7 @@
 #endif
 #include <windows.h>
 
-#include "core/scheme.h"
+#include "keyboard_state.h"
 #include "shared_state.h"
 
 #include <cstdint>
@@ -34,6 +34,7 @@ enum class AttachResult {
 
 struct HostConfig {
     std::filesystem::path dll_path;
+    std::filesystem::path data_dir;  // Tray selection directory. Empty for explicit CLI paths.
     std::filesystem::path table_path;
     std::filesystem::path aux_path;
     std::filesystem::path scheme_path;
@@ -100,16 +101,18 @@ private:
     static void CALLBACK ForegroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
     static bool IsForegroundChineseIme();
 
-    void PublishRaw(bool bump_epoch);
+    friend struct KeyboardState;
+    static std::uintptr_t Focus();
+    static Modifiers ReadModifiers();
+    std::uint64_t ComposingEpoch() const;
+    void PublishRaw();
     void ResetRaw();
-    bool IsDoubaoActivelyComposing() const;
-    void EnqueueDiff(const std::string& target_host);
-    void EnqueueSingleVk(WORD vk);
-    std::string FullPinyinSpelling() const;
+    void Enqueue(KeyDiff diff);
     void NotifyFlush();
     void ApplyScheme(core::Scheme scheme);
-    bool CommitRaw(WORD key);
-    bool HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down);
+    void ClearPending();
+    bool CommitRaw(std::uintptr_t field, const std::string& spelling, WORD key);
+    static bool ReplayShift(WORD shift, KeyEvent event);
 
     HostConfig config_;
     core::Scheme scheme_ = core::DefaultJdeScheme();
@@ -124,16 +127,7 @@ private:
     DWORD attached_pid_ = 0;
     std::wstring attached_version_;
 
-    std::string raw_;
-    std::string sent_host_;
-    bool bridge_active_ = false;
-    std::uint64_t epoch_ = 1;
-    HWND composition_field_ = nullptr;
-    WORD deferred_shift_ = 0;
-    bool shift_down_ = false;
-    bool shift_chord_ = false;
-    bool semicolon_apostrophe_ = true;
-    bool tab_page_down_ = true;
+    KeyboardState keyboard_;
 
     std::mutex queue_mutex_;
     std::deque<PendingOp> pending_ops_;

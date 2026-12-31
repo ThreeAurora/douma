@@ -5,16 +5,8 @@
 
 namespace douma::core {
 
-AliasEngine::AliasEngine(const Scheme& scheme)
-    : rules_(scheme.pair_aliases),
-      min_len_(scheme.alias_min_len),
-      max_len_(scheme.alias_max_len) {}
-
-AliasEngine::AliasEngine(std::vector<PairAlias> rules, std::size_t min_len, std::size_t max_len)
-    : rules_(std::move(rules)), min_len_(min_len), max_len_(max_len) {}
-
-char AliasEngine::MapPairSecond(char first, char second) const {
-    for (const auto& rule : rules_) {
+char MapPairSecond(const Scheme& scheme, char first, char second) {
+    for (const auto& rule : scheme.pair_aliases) {
         if (rule.first == first && rule.from == second) {
             return rule.to;
         }
@@ -22,30 +14,33 @@ char AliasEngine::MapPairSecond(char first, char second) const {
     return second;
 }
 
-std::string AliasEngine::MapFullCode(std::string_view code) const {
+std::string MapFullCode(const Scheme& scheme, std::string_view code) {
     std::string mapped(code);
-    if (rules_.empty() || code.size() < min_len_ || code.size() > max_len_) {
+    if (scheme.pair_aliases.empty() || code.size() < scheme.alias_min_len ||
+        code.size() > scheme.alias_max_len) {
         return mapped;
     }
     const std::size_t paired_length = code.size() - (code.size() % 2);
     for (std::size_t offset = 0; offset + 1 < paired_length; offset += 2) {
-        mapped[offset + 1] = MapPairSecond(mapped[offset], mapped[offset + 1]);
+        mapped[offset + 1] = MapPairSecond(scheme, mapped[offset], mapped[offset + 1]);
     }
     return mapped;
 }
 
-std::vector<std::string> AliasEngine::ExpandVariants(std::string_view code, bool only_if_mapped) const {
+std::vector<std::string> ExpandVariants(const Scheme& scheme, std::string_view code,
+                                        bool only_if_mapped) {
     if (code.empty()) {
         return {};
     }
     std::vector<std::string> variants;
     if (!only_if_mapped) variants.emplace_back(code);
-    if (rules_.empty() || code.size() < min_len_ || code.size() > max_len_) {
+    if (scheme.pair_aliases.empty() || code.size() < scheme.alias_min_len ||
+        code.size() > scheme.alias_max_len) {
         return variants;
     }
     const std::size_t paired_length = code.size() - (code.size() % 2);
     for (std::size_t offset = 0; offset + 1 < paired_length; offset += 2) {
-        const char mapped = MapPairSecond(code[offset], code[offset + 1]);
+        const char mapped = MapPairSecond(scheme, code[offset], code[offset + 1]);
         if (mapped == code[offset + 1]) {
             continue;
         }

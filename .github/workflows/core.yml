@@ -13,6 +13,13 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test Android session decisions without JNI
+        if: runner.os == 'Linux'
+        run: |
+          java_src=platforms/android/java/com/douma/android
+          javac -encoding UTF-8 -d build/classes "$java_src/DoumaCore.java" \
+            "$java_src/DoumaSessionState.java" tests/DoumaSessionStateTest.java
+          java -ea -cp build/classes com.douma.android.DoumaSessionStateTest
       - name: Test profile management through JNI
         if: runner.os == 'Linux'
         run: |

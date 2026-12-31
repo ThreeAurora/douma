@@ -59,13 +59,13 @@ std::string StripSeparators(std::string_view text) {
 // pair, only join a vowel that cannot be a consonant initial. After the
 // break, use two consecutive syllables as evidence that typing resumed
 // in double pinyin. Never apply a pair alias to two separate initials.
-PinyinExpansion DecodeMixed(std::string_view keys, const AliasEngine& aliases,
+PinyinExpansion DecodeMixed(std::string_view keys, const Scheme& scheme,
                             bool single_letter) {
-    const bool map_pairs = keys.size() >= aliases.min_len() && keys.size() <= aliases.max_len();
+    const bool map_pairs = keys.size() >= scheme.alias_min_len && keys.size() <= scheme.alias_max_len;
     const auto pair_at = [&](std::size_t pos) -> std::string {
         if (pos + 1 >= keys.size()) return {};
         const char first = keys[pos], second = keys[pos + 1];
-        const char pair[] = {first, map_pairs ? aliases.MapPairSecond(first, second) : second};
+        const char pair[] = {first, map_pairs ? MapPairSecond(scheme, first, second) : second};
         return SyllableForPair(std::string_view(pair, 2));
     };
     std::size_t broken = 0;
@@ -162,7 +162,7 @@ ShuangpinDecoded DecodeShuangpin(std::string_view keys) {
 }
 
 PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
-                                    const AliasEngine& aliases,
+                                    const Scheme& scheme,
                                     bool aux_enabled,
                                     std::size_t aux_base_len,
                                     std::string_view initials_prefix,
@@ -184,7 +184,7 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
         return {ExpansionMode::Literal, std::string(raw_keys), std::string(raw_keys)};
     }
 
-    const auto decoded = DecodeShuangpin(aliases.MapFullCode(raw_keys));
+    const auto decoded = DecodeShuangpin(MapFullCode(scheme, raw_keys));
     // Keep completed syllables while the next pair is being typed. Disabling
     // the prefix restores the previous odd-length abbreviation rule.
     const bool auxiliary = aux_enabled && raw_keys.size() - 1 == aux_base_len;
@@ -197,7 +197,7 @@ PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
     // Preserve short codes, auxiliary filters and the legacy prefix-off mode.
     if (!initials_prefix.empty() && raw_keys.size() >= 6 && !auxiliary) {
         if (mixed_pinyin) {
-            auto mixed = DecodeMixed(raw_keys, aliases, single_letter_initials);
+            auto mixed = DecodeMixed(raw_keys, scheme, single_letter_initials);
             if (mixed.mode == ExpansionMode::MixedSentence) return mixed;
         }
         const auto initials = DecodeInitials(raw_keys, single_letter_initials);

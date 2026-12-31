@@ -39,7 +39,7 @@ bool first_letters = true;
 bool mixed_pinyin = false;
 NOTIFYICONDATAW tray{};
 HFONT code_font = nullptr;
-const douma::core::AliasEngine aliases(douma::core::DefaultJdeScheme());
+const douma::core::Scheme scheme = douma::core::DefaultJdeScheme();
 
 void Notice(const wchar_t* message) {
     tray.uFlags = NIF_INFO;
@@ -154,7 +154,7 @@ void Deliver(HWND bar) {
 void Finish(HWND bar, bool submit) {
     const HWND target = destination.window;
     if (submit && !raw.empty()) {
-        pending = douma::core::ExpandForFullPinyin(raw, aliases, true, 4, "o", first_letters, mixed_pinyin).letters;
+        pending = douma::core::ExpandForFullPinyin(raw, scheme, true, 4, "o", first_letters, mixed_pinyin).letters;
         if (pending.empty()) return;
     }
     // Cross-thread activation is asynchronous. Recheck the exact field after

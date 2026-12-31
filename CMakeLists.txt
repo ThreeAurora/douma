@@ -6,17 +6,15 @@ add_library(douma_core STATIC
     src/core/aux_table.cpp
     src/core/code_table.cpp
     src/core/engine.cpp
-    src/core/import.cpp
+    src/core/code_table_import.cpp
     src/core/personal_table.cpp
-    src/core/table_cache.cpp
+    src/core/code_table_cache.cpp
     src/core/packed_table.cpp
     src/core/profile.cpp
     src/core/profile_library.cpp
-    src/core/pipeline.cpp
     src/core/scheme.cpp
     src/core/session.cpp
-    src/core/shuangpin.cpp
-    src/core/unified_index.cpp)
+    src/core/shuangpin.cpp)
 add_library(douma::core ALIAS douma_core)
 target_include_directories(douma_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(douma_core PUBLIC cxx_std_20)
@@ -30,10 +28,15 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 endif()
 option(DOUMA_WINDOWS_ADAPTER "Build the Windows input adapter" ${WIN32})
 if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR))
-    add_library(douma_windows STATIC
-        platforms/windows/input_adapter.cpp
-        platforms/windows/session_coordinator.cpp
+    add_library(douma_windows_host STATIC
+        platforms/windows/host/keyboard_state.cpp
+        platforms/windows/host/hook_logic.cpp
         platforms/windows/host/table_selection.cpp)
+    add_library(douma::windows_host ALIAS douma_windows_host)
+    target_include_directories(douma_windows_host PUBLIC platforms/windows)
+    target_link_libraries(douma_windows_host PUBLIC douma::core)
+
+    add_library(douma_windows STATIC platforms/windows/input_adapter.cpp)
     add_library(douma::windows ALIAS douma_windows)
     target_include_directories(douma_windows PUBLIC platforms/windows)
     target_link_libraries(douma_windows PUBLIC douma::core)
@@ -60,7 +63,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
         add_library(douma_service_hook SHARED platforms/windows/host/service_hook.cpp)
         set_target_properties(douma_service_hook PROPERTIES PREFIX "")
         target_include_directories(douma_service_hook PRIVATE platforms/windows/host)
-        target_link_libraries(douma_service_hook PRIVATE douma::windows kernel32)
+        target_link_libraries(douma_service_hook PRIVATE douma::windows_host kernel32)
         # Zig's Windows GNU driver rejects -static together with -shared ("-femit-implib is
         # allowed only when building a Windows DLL"); its MinGW C/C++ runtime is already
         # linked statically for the DLL by default, so only native MinGW needs these flags.
@@ -72,7 +75,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
             platforms/windows/host/host_main.cpp
             platforms/windows/host/host_runtime.cpp)
         target_include_directories(DoumaHost PRIVATE platforms/windows/host)
-        target_link_libraries(DoumaHost PRIVATE douma::windows user32 kernel32 imm32)
+        target_link_libraries(DoumaHost PRIVATE douma::windows_host user32 kernel32 imm32)
         if(MINGW)
             target_link_options(DoumaHost PRIVATE -static -static-libgcc -static-libstdc++ -municode)
         endif()
@@ -126,7 +129,7 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
                 platforms/windows/host/host_runtime.cpp
                 "${DOUMA_TRAY_RES_INPUT}")
             target_include_directories(Douma PRIVATE platforms/windows/host)
-            target_link_libraries(Douma PRIVATE douma::windows user32 kernel32 shell32 advapi32 imm32 comctl32 gdi32 dwmapi)
+            target_link_libraries(Douma PRIVATE douma::windows_host user32 kernel32 shell32 advapi32 imm32 comctl32 gdi32 dwmapi)
             if(NOT MSVC)
                 target_link_options(Douma PRIVATE -static -static-libgcc -static-libstdc++ -municode -Wl,--subsystem,windows)
             endif()
@@ -163,8 +166,11 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
             add_test(NAME ${test} COMMAND ${test})
         endforeach()
         add_executable(windows_adapter_tests tests/windows_adapter_tests.cpp)
-        target_link_libraries(windows_adapter_tests PRIVATE douma::windows)
+        target_link_libraries(windows_adapter_tests PRIVATE douma::windows douma::windows_host)
         add_test(NAME windows_adapter_tests COMMAND windows_adapter_tests)
+        add_executable(windows_host_tests tests/windows_host_tests.cpp)
+        target_link_libraries(windows_host_tests PRIVATE douma::windows_host)
+        add_test(NAME windows_host_tests COMMAND windows_host_tests)
         add_executable(android_adapter_tests tests/android_adapter_tests.cpp)
         target_link_libraries(android_adapter_tests PRIVATE douma::android)
         add_test(NAME android_adapter_tests COMMAND android_adapter_tests)

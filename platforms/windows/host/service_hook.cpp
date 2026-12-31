@@ -5,7 +5,8 @@
 #define NOMINMAX
 #include <windows.h>
 
-#include "common/utf8.h"
+#include "hook_logic.h"
+#include "win_utf8.h"
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/engine.h"
@@ -29,6 +30,8 @@ namespace {
 
 using namespace douma::core;
 using namespace douma::windows::host;
+using douma::windows::WideToUtf8;
+using douma::windows::Utf8ToWide;
 
 struct MsvcWstring {
     union {
@@ -89,28 +92,7 @@ std::uint32_t g_loaded_reload_seq = 0;
 
 // 4-code native snapshot cache for 5-key aux filtering within the same session epoch.
 std::mutex g_aux_cache_mutex;
-std::uint64_t g_aux_cache_epoch = 0;
-std::string g_aux_cache_code;
-std::vector<std::string> g_aux_cache_words;
-
-std::string WideToUtf8(const wchar_t* data, std::size_t count) {
-    if (!data || !count) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(count),
-                                      nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string out(static_cast<std::size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(count), out.data(), n, nullptr, nullptr);
-    return out;
-}
-
-std::wstring Utf8ToWide(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-    return out;
-}
+AuxCache g_aux_cache;
 
 std::filesystem::path PathFromUtf8(const char* utf8) {
     if (!utf8 || !*utf8) return {};
@@ -127,14 +109,14 @@ bool ReadCandidateTextUtf8(const void* cand, std::string& out) {
         const wchar_t* ptr = nullptr;
         std::memcpy(&ptr, base + g_profile->cand_long_ptr_offset, sizeof(ptr));
         if (!ptr) return false;
-        out = WideToUtf8(ptr, long_len);
+        out = WideToUtf8({ptr, long_len});
         return !out.empty();
     }
     std::uint64_t short_len = 0;
     std::memcpy(&short_len, base + g_profile->cand_short_len_offset, sizeof(short_len));
     if (short_len == 0 || short_len > 64) return false;
     const auto* ptr = reinterpret_cast<const wchar_t*>(base + g_profile->cand_short_buf_offset);
-    out = WideToUtf8(ptr, static_cast<std::size_t>(short_len));
+    out = WideToUtf8({ptr, static_cast<std::size_t>(short_len)});
     return !out.empty();
 }
 
@@ -216,17 +198,15 @@ void InjectDoumaCandidates(void* ranked_result) {
     if (!begin || end < begin) return;
 
     const std::size_t native_count = static_cast<std::size_t>(end - begin);
-    constexpr std::size_t max_ranked = 512;
-    if (native_count > max_ranked) return;
+    const auto window = ReadCount(native_count);
+    if (!window) return;
     if (native_count) g_shared->composing_epoch.store(epoch, std::memory_order_release);
     if (!data->table.size() && !data->scheme.aux_enabled) return;
 
     std::vector<std::string> native_words;
-    native_words.reserve(native_count < 32 ? native_count : 32);
-
-    void* template_cand = native_count > 0 ? begin[0] : nullptr;
-
-    for (std::size_t i = 0; i < native_count && i < 32; ++i) {
+    const auto read_count = *window;
+    native_words.reserve(read_count);
+    for (std::size_t i = 0; i < read_count; ++i) {
         std::string w;
         // Never compact unreadable slots: every index must still refer to its original object.
         if (!ReadCandidateTextUtf8(begin[i], w) && i == 0) return;
@@ -237,25 +217,13 @@ void InjectDoumaCandidates(void* ranked_result) {
     std::vector<std::string> cached_native;
     {
         std::lock_guard<std::mutex> lock(g_aux_cache_mutex);
-        const std::size_t base_len = data->scheme.aux_base_len;
-        if (data->scheme.aux_enabled && raw.size() == base_len) {
-            g_aux_cache_epoch = epoch;
-            g_aux_cache_code = raw;
-            g_aux_cache_words = native_words;
-        } else if (data->scheme.aux_enabled && raw.size() == base_len + 1 &&
-                   g_aux_cache_epoch == epoch && g_aux_cache_code.size() == base_len &&
-                   raw.compare(0, base_len, g_aux_cache_code) == 0) {
-            cached_native = g_aux_cache_words;
-        } else if (g_aux_cache_epoch != epoch) {
-            g_aux_cache_epoch = epoch;
-            g_aux_cache_code.clear();
-            g_aux_cache_words.clear();
-        }
+        cached_native = g_aux_cache.Update(epoch, raw, native_words, data->scheme);
     }
 
-    PipelineRequest req;
+    constexpr std::size_t page_size = 9;
+    PlanRequest req;
     req.code = raw;
-    req.page_size = 9;
+    req.full_pinyin_bridge = bridge;
     req.single_char_mode = single_char;
     req.native_known = true;
     req.native_count = native_words.size();
@@ -263,66 +231,35 @@ void InjectDoumaCandidates(void* ranked_result) {
         req.native_first_text = native_words.front();
     }
     req.cached_native_words = std::move(cached_native);
-    // The native list can span several pages. Keep the short-code limit, but
-    // let MergeCandidates move overflow (e.g. ⑨ and ⑩) past the native first word.
-    req.expanded = true;
 
-    auto scheme = data->scheme;
-    scheme.full_pinyin_bridge = bridge;
-    const CandidatePipeline pipeline(scheme, data->table, &data->aux, nullptr);
-    auto plan = pipeline.Evaluate(req);
+    const auto& scheme = data->scheme;
+    auto plan = BuildInsertionPlan(scheme, data->table, &data->aux, req);
     // A personal table can have arbitrarily many words at one code. Respect
     // the same native list bound when adding entries as when reading them.
-    if (plan.items.size() > max_ranked - native_count) plan.items.resize(max_ranked - native_count);
+    LimitInsertions(plan, native_count);
     if (plan.items.empty()) return;
+
     Snapshot snapshot{raw, std::move(native_words)};
-    // A native homograph can commit only the phonetic part (ping'q, shi'shi'c).
-    // Give the table entry the full spelling and keep the partial native choice.
-    if (plan.aux_mode) {
-        snapshot.kinds.assign(snapshot.words.size(), NativeKind::Partial);
-    } else if (raw.size() == 3 || raw.size() == scheme.single_char_code_len) {
-        // A one-character match can leave the rest of a three- or four-key
-        // code pending (pkq -> ping'q, isih -> chong'chang). This also holds
-        // when personalization puts that partial match first in the list.
-        void* two_character = nullptr;
-        for (std::size_t i = 0; i < snapshot.words.size(); ++i) {
-            const auto length = douma::common::Utf8CharLength(snapshot.words[i]);
-            snapshot.kinds.push_back(length == 1 ? NativeKind::Partial : NativeKind::Plain);
-            if (!two_character && length == 2) two_character = begin[i];
-        }
-        if (two_character && snapshot.kinds.front() == NativeKind::Partial) {
-            template_cand = two_character;
-        }
-    }
-    // A short one-key group is a contiguous prefix: no native-first slot or
-    // page overflow can interleave it. Doubao adds its badge only to phrases.
-    const bool one_key_prefix = raw.size() == 1 && plan.insert_index == 0 &&
-                                plan.items.size() < req.page_size;
-    const auto prefix_size = one_key_prefix ? plan.items.size() : 0;
-    auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
+    const auto index = ClassifyNative(snapshot, plan.aux_mode, scheme.single_char_code_len);
+    void* template_cand = index ? begin[*index] : nullptr;
+    const auto plan_count = plan.items.size();
+    const auto insert_index = plan.insert_index;
+    auto choices = MergeCandidates(snapshot, std::move(plan), page_size);
 
     // Move matching native objects with their metadata intact, before any insert
     // can reallocate the host vector.
-    std::array<void*, 32> ordered{};
-    std::size_t count = 0;
-    for (const auto& item : choices) {
-        if (!item.native_index) continue;
-        if (count >= ordered.size() || *item.native_index >= req.native_count) return;
-        ordered[count++] = begin[*item.native_index];
-    }
-    if (count != req.native_count) return;
-    if (count) std::copy_n(ordered.begin(), count, begin);
+    const auto order = ReorderIndices(choices, read_count);
+    if (!order) return;
+    std::array<void*, kNativeWindow> ordered{};
+    for (std::size_t i = 0; i < read_count; ++i) ordered[i] = begin[(*order)[i]];
+    if (read_count) std::copy_n(ordered.begin(), read_count, begin);
 
     // The promoted matches now occupy the first native slots. Keep those
     // host-owned objects at the end and insert marked phrases in their place.
-    std::size_t promoted = 0;
-    for (std::size_t i = 0; i < prefix_size; ++i) {
-        if (choices[i].native_index) {
-            choices[i].native_index.reset();
-            ++promoted;
-        }
+    if (const auto promoted = DetachOneKeyPrefix(choices, raw.size(), insert_index,
+                                                 plan_count, page_size)) {
+        std::rotate(begin, begin + promoted, begin + native_count);
     }
-    if (promoted) std::rotate(begin, begin + promoted, begin + native_count);
 
     std::uint32_t insert_pos = 0;
     std::uint64_t inserted = 0;

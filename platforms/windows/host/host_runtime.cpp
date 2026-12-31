@@ -3,9 +3,8 @@
 #include <imm.h>
 #include <tlhelp32.h>
 
-#include "core/alias_rule.h"
 #include "table_selection.h"
-#include "core/shuangpin.h"
+#include "win_utf8.h"
 #include "doubao_profile.h"
 
 #include <algorithm>
@@ -19,18 +18,12 @@ namespace {
 
 using namespace douma::core;
 
-constexpr ULONG_PTR kDoumaSyntheticTag = 0x444D4131ULL;
 constexpr WPARAM kImcGetConversionMode = 0x0001;
 constexpr WPARAM kImcGetOpenStatus = 0x0005;
 
-std::string WideToUtf8(const std::wstring& s) {
-    if (s.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
-                                      nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string out(static_cast<std::size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n, nullptr, nullptr);
-    return out;
+std::optional<Profile> LoadConfiguredProfile(const HostConfig& config) {
+    if (!config.data_dir.empty()) return TableSelection::Read(config.data_dir).Load(config.data_dir);
+    return LoadHostProfile(config.table_path, config.aux_path, config.scheme_path);
 }
 
 void CopyUtf8Field(char* dst, std::size_t cap, const std::string& src) {
@@ -40,7 +33,8 @@ void CopyUtf8Field(char* dst, std::size_t cap, const std::string& src) {
 }
 
 HWND FocusedField() {
-    GUITHREADINFO info{sizeof(info)};
+    GUITHREADINFO info{};
+    info.cbSize = sizeof(info);
     return GetGUIThreadInfo(0, &info) ? info.hwndFocus : nullptr;
 }
 
@@ -113,15 +107,13 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     loaded_entries_out = 0;
     config_ = config;
 
-    auto profile = LoadHostProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadConfiguredProfile(config_);
     if (!profile) return false;
     loaded_entries_out = profile->table.size();
     scheme_ = std::move(profile->scheme);
     if (scheme_.full_pinyin_bridge) {
         config_.full_pinyin_bridge = true;
     }
-    semicolon_apostrophe_ = scheme_.enable_semicolon_apostrophe;
-    tab_page_down_ = scheme_.tab_page_down;
 
     unload_ev_ = CreateEventW(nullptr, TRUE, FALSE, kUnloadEventName);
     if (unload_ev_) ResetEvent(unload_ev_);
@@ -147,8 +139,10 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     shared_->unload_requested.store(0u, std::memory_order_release);
     shared_->hook_status.store(kHookInit, std::memory_order_release);
 
+    // SharedState v3 identifies tray mode by its selection file path.
+    const auto table_path = !config_.data_dir.empty() ? SelectionPath(config_.data_dir) : config_.table_path;
     CopyUtf8Field(shared_->table_path, sizeof(shared_->table_path),
-                  WideToUtf8(std::filesystem::absolute(config_.table_path).wstring()));
+                  WideToUtf8(std::filesystem::absolute(table_path).wstring()));
     if (!config_.aux_path.empty()) {
         CopyUtf8Field(shared_->aux_path, sizeof(shared_->aux_path),
                       WideToUtf8(std::filesystem::absolute(config_.aux_path).wstring()));
@@ -317,14 +311,15 @@ bool HostRuntime::FullPinyinBridge() const {
 }
 
 bool HostRuntime::TriggerReload() {
-    auto profile = LoadHostProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadConfiguredProfile(config_);
     if (!profile) return false;
     ApplyScheme(std::move(profile->scheme));
     return true;
 }
 
 bool HostRuntime::SelectTables(const TableSelection& selection) {
-    const auto dir = config_.table_path.parent_path().parent_path();
+    if (config_.data_dir.empty()) return false;
+    const auto& dir = config_.data_dir;
     auto profile = selection.Load(dir);
     if (!profile || !selection.Save(dir)) return false;
     ApplyScheme(std::move(profile->scheme));
@@ -335,8 +330,6 @@ void HostRuntime::ApplyScheme(core::Scheme scheme) {
     if (scheme_.full_pinyin_bridge != scheme.full_pinyin_bridge)
         config_.full_pinyin_bridge = scheme.full_pinyin_bridge;
     scheme_ = std::move(scheme);
-    semicolon_apostrophe_ = scheme_.enable_semicolon_apostrophe;
-    tab_page_down_ = scheme_.tab_page_down;
     ResetRaw();
     if (shared_) {
         shared_->reload_seq.fetch_add(1u, std::memory_order_acq_rel);
@@ -385,34 +378,38 @@ void HostRuntime::Shutdown() {
     }
 }
 
-void HostRuntime::PublishRaw(bool bump_epoch) {
+void HostRuntime::PublishRaw() {
     if (!shared_) return;
-    if (bump_epoch) ++epoch_;
     const std::uint64_t seq = shared_->raw_seq.load(std::memory_order_relaxed);
     shared_->raw_seq.store(seq + 1, std::memory_order_release);
-    shared_->session_epoch = epoch_;
-    const std::size_t len = raw_.size() < 63 ? raw_.size() : 63;
+    shared_->session_epoch = keyboard_.epoch;
+    const std::size_t len = keyboard_.raw.size() < 63 ? keyboard_.raw.size() : 63;
     shared_->raw_len = static_cast<std::uint32_t>(len);
-    shared_->full_pinyin_bridge = bridge_active_ ? 1u : 0u;
-    if (len > 0) std::memcpy(shared_->raw_code, raw_.data(), len);
+    shared_->full_pinyin_bridge = keyboard_.bridge ? 1u : 0u;
+    if (len > 0) std::memcpy(shared_->raw_code, keyboard_.raw.data(), len);
     shared_->raw_code[len] = '\0';
     shared_->raw_seq.store(seq + 2, std::memory_order_release);
 }
 
 void HostRuntime::ResetRaw() {
-    deferred_shift_ = 0;
-    sent_host_.clear();
-    bridge_active_ = false;
-    if (!raw_.empty()) {
-        raw_.clear();
-        composition_field_ = nullptr;
-        PublishRaw(true);
-    }
+    if (keyboard_.Reset()) PublishRaw();
 }
 
-bool HostRuntime::IsDoubaoActivelyComposing() const {
-    return shared_ && !raw_.empty() && composition_field_ && composition_field_ == FocusedField() &&
-           shared_->composing_epoch.load(std::memory_order_acquire) == epoch_;
+std::uintptr_t HostRuntime::Focus() {
+    return reinterpret_cast<std::uintptr_t>(FocusedField());
+}
+
+std::uint64_t HostRuntime::ComposingEpoch() const {
+    return shared_->composing_epoch.load(std::memory_order_acquire);
+}
+
+Modifiers HostRuntime::ReadModifiers() {
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    const bool win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
+    return {ctrl || alt || win, shift, caps};
 }
 
 bool HostRuntime::IsForegroundChineseIme() {
@@ -457,17 +454,8 @@ void HostRuntime::NotifyFlush() {
     }
 }
 
-void HostRuntime::EnqueueDiff(const std::string& target_host) {
-    std::size_t lcp = 0;
-    const std::size_t min_len = std::min(sent_host_.size(), target_host.size());
-    while (lcp < min_len && sent_host_[lcp] == target_host[lcp]) ++lcp;
-
-    PendingOp op;
-    op.field = FocusedField();
-    op.backspaces = sent_host_.size() - lcp;
-    op.letters = target_host.substr(lcp);
-    sent_host_ = target_host;
-
+void HostRuntime::Enqueue(KeyDiff diff) {
+    PendingOp op{FocusedField(), diff.backspaces, std::move(diff.letters)};
     if (op.backspaces == 0 && op.letters.empty()) return;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -476,73 +464,25 @@ void HostRuntime::EnqueueDiff(const std::string& target_host) {
     NotifyFlush();
 }
 
-void HostRuntime::EnqueueSingleVk(WORD vk) {
-    PendingOp op;
-    op.field = FocusedField();
-    if (vk >= 'A' && vk <= 'Z') op.letters.push_back(static_cast<char>('a' + vk - 'A'));
-    else if (vk == '2' || vk == '3') op.letters.push_back(static_cast<char>(vk));
-    else if (vk == VK_OEM_PLUS) op.letters = "=";
-    else return;
-    {
-        std::lock_guard<std::mutex> lock(queue_mutex_);
-        pending_ops_.push_back(std::move(op));
-    }
-    NotifyFlush();
+void HostRuntime::ClearPending() {
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    pending_ops_.clear();
 }
 
-std::string HostRuntime::FullPinyinSpelling() const {
-    auto expansion = ExpandForFullPinyin(raw_, AliasEngine(scheme_), scheme_.aux_enabled,
-                                         scheme_.aux_base_len, scheme_.initials_prefix,
-                                         scheme_.single_letter_initials, scheme_.mixed_pinyin);
-    return expansion.letters.empty() ? raw_ : std::move(expansion.letters);
-}
-
-// Cancel the transformed composition and let Doubao commit the actual keys.
-// Enter keeps Chinese mode, while Shift follows the user's toggle setting.
-bool HostRuntime::CommitRaw(WORD key) {
-    const HWND field = composition_field_;
-    {
-        std::lock_guard<std::mutex> lock(queue_mutex_);
-        pending_ops_.clear();
-    }
+bool HostRuntime::CommitRaw(std::uintptr_t field, const std::string& spelling, WORD key) {
     std::vector<INPUT> inputs;
     AppendVkPair(inputs, VK_ESCAPE);
-    for (const char ch : raw_) AppendVkPair(inputs, static_cast<WORD>('A' + ch - 'a'));
+    for (const char ch : spelling) AppendVkPair(inputs, static_cast<WORD>('A' + ch - 'a'));
     AppendVkPair(inputs, key);
-    ResetRaw();
-    if (field != FocusedField()) return true;
+    if (field != Focus()) return true;
     return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) != 0;
 }
 
-// A Shift tap commits Doubao's current spelling on key-up. When the spelling
-// changed, defer Shift until we know whether this is a tap or a shortcut.
-bool HostRuntime::HandleDeferredShift(const KBDLLHOOKSTRUCT& key, bool down) {
-    const WORD vk = static_cast<WORD>(key.vkCode);
-    if (!deferred_shift_) {
-        if (!down || (vk != VK_LSHIFT && vk != VK_RSHIFT) || shift_down_ ||
-            raw_ == sent_host_ || !IsDoubaoActivelyComposing() || !IsForegroundChineseIme()) {
-            return false;
-        }
-        deferred_shift_ = vk;
-        return true;
-    }
-    if (vk == deferred_shift_ && down) return true;
-    if (vk != deferred_shift_ && !down) return false;
-
-    const WORD shift = deferred_shift_;
-    deferred_shift_ = 0;
-    if (!down) {
-        if (IsDoubaoActivelyComposing() && IsForegroundChineseIme()) return CommitRaw(shift);
-        ResetRaw();
-        return true;
-    }
+bool HostRuntime::ReplayShift(WORD shift, KeyEvent event) {
     // Replay both downs together. Physical releases still pass through.
-    INPUT inputs[] = {KeyDown(shift), KeyDown(vk)};
-    inputs[1].ki.wScan = static_cast<WORD>(key.scanCode);
-    if (key.flags & LLKHF_EXTENDED) inputs[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
-    const HWND field = composition_field_;
-    ResetRaw();
-    if (field != FocusedField()) return false;
+    INPUT inputs[] = {KeyDown(shift), KeyDown(event.key)};
+    inputs[1].ki.wScan = event.scan;
+    if (event.extended) inputs[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
     return SendInput(2, inputs, sizeof(INPUT)) == 2;
 }
 
@@ -552,122 +492,13 @@ LRESULT CALLBACK HostRuntime::LowLevelKeyboardProc(int code, WPARAM wparam, LPAR
         self->shared_->enabled.load(std::memory_order_relaxed) &&
         self->shared_->hook_status.load(std::memory_order_acquire) == kHookActive) {
         const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
-        const bool is_our_synthetic = (kb->dwExtraInfo == kDoumaSyntheticTag);
-        const bool is_down = (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN);
-        const bool is_up = (wparam == WM_KEYUP || wparam == WM_SYSKEYUP);
-
-        if (!is_our_synthetic) {
-            if (self->HandleDeferredShift(*kb, is_down)) return 1;
-            const DWORD vk = kb->vkCode;
-            const bool is_shift_key = (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT);
-
-            // Detect pure Shift-tap (Doubao CN/EN toggle) -> clear any stale composition.
-            if (is_shift_key) {
-                if (is_down) {
-                    if (!self->shift_down_) {
-                        self->shift_down_ = true;
-                        self->shift_chord_ = false;
-                    }
-                } else if (is_up) {
-                    if (self->shift_down_ && !self->shift_chord_) {
-                        self->ResetRaw();
-                    }
-                    self->shift_down_ = false;
-                    self->shift_chord_ = false;
-                }
-            } else if (is_down) {
-                if (self->shift_down_) self->shift_chord_ = true;
-
-                const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                const bool win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
-                const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                const bool caps_lock = (GetKeyState(VK_CAPITAL) & 1) != 0;
-
-                if (!self->raw_.empty() && !self->IsDoubaoActivelyComposing()) {
-                    self->ResetRaw();
-                }
-                if (ctrl || alt || win || vk == VK_CAPITAL) {
-                    self->ResetRaw();
-                } else if (vk >= 'A' && vk <= 'Z') {
-                    if (shift || caps_lock) {
-                        self->ResetRaw();
-                    } else if (self->raw_.size() < 32) {
-                        const char ch = static_cast<char>('a' + (vk - 'A'));
-                        const bool first_key = self->raw_.empty();
-                        if (first_key) {
-                            // Several Chinese IMEs share the same HKL. Let the first key
-                            // through verbatim until Doubao confirms this composition.
-                            if (!IsForegroundChineseIme()) {
-                                return CallNextHookEx(self->kb_hook_, code, wparam, lparam);
-                            }
-                            self->composition_field_ = FocusedField();
-                            self->bridge_active_ = self->config_.full_pinyin_bridge;
-                            self->sent_host_.assign(1, ch);
-                        }
-
-                        self->raw_.push_back(ch);
-                        self->PublishRaw(false);
-
-                        if (self->bridge_active_ && !first_key) {
-                            self->EnqueueDiff(self->FullPinyinSpelling());
-                            return 1;
-                        } else if (!first_key) {
-                            // Track aliases as well, so Shift can restore xo after xq.
-                            const bool remap = self->scheme_.alias_remap_input_keys && self->raw_.size() % 2 == 0;
-                            const char mapped = remap ? AliasEngine(self->scheme_).MapFullCode(self->raw_).back() : ch;
-                            self->sent_host_.push_back(mapped);
-                            if (mapped != ch && mapped >= 'a' && mapped <= 'z') {
-                                self->EnqueueSingleVk(static_cast<WORD>('A' + mapped - 'a'));
-                                return 1;
-                            }
-                        }
-                    } else {
-                        // A truncated prefix must never replace a longer composition.
-                        self->ResetRaw();
-                    }
-                } else if (vk == VK_RETURN && !shift && self->raw_ != self->sent_host_ &&
-                           self->IsDoubaoActivelyComposing() && IsForegroundChineseIme()) {
-                    if (self->CommitRaw(VK_RETURN)) return 1;
-                } else if (vk == VK_BACK) {
-                    if (!self->raw_.empty()) {
-                        self->raw_.pop_back();
-                        if (self->bridge_active_) {
-                            if (self->raw_.empty()) {
-                                self->PublishRaw(true);
-                                self->EnqueueDiff("");
-                                self->bridge_active_ = false;
-                                return 1;
-                            }
-                            self->PublishRaw(false);
-                            const auto target = self->FullPinyinSpelling();
-                            self->EnqueueDiff(target);
-                            return 1;
-                        }
-                        self->sent_host_.pop_back();
-                        self->PublishRaw(self->raw_.empty());
-                    }
-                } else if (self->semicolon_apostrophe_ && !shift &&
-                           (vk == VK_OEM_1 || vk == VK_OEM_7) &&
-                           self->IsDoubaoActivelyComposing()) {
-                    const WORD num_vk = (vk == VK_OEM_1) ? '2' : '3';
-                    self->ResetRaw();
-                    self->EnqueueSingleVk(num_vk);
-                    return 1;
-                } else if (self->tab_page_down_ && !shift && vk == VK_TAB &&
-                           self->IsDoubaoActivelyComposing()) {
-                    self->EnqueueSingleVk(VK_OEM_PLUS);
-                    return 1;
-                } else if (vk == VK_OEM_PLUS || vk == VK_OEM_MINUS ||
-                           vk == VK_PRIOR || vk == VK_NEXT ||
-                           vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP ||
-                           vk == VK_DOWN || vk == VK_HOME || vk == VK_END) {
-                    if (!self->IsDoubaoActivelyComposing()) self->ResetRaw();
-                } else {
-                    self->ResetRaw();
-                }
-            }
-        }
+        const KeyEvent event{static_cast<WORD>(kb->vkCode),
+                             wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN,
+                             wparam == WM_KEYUP || wparam == WM_SYSKEYUP,
+                             kb->dwExtraInfo, static_cast<WORD>(kb->scanCode),
+                             (kb->flags & LLKHF_EXTENDED) != 0};
+        if (self->keyboard_.Handle(event, self->scheme_, self->config_.full_pinyin_bridge, *self))
+            return 1;
     }
     return CallNextHookEx(self ? self->kb_hook_ : nullptr, code, wparam, lparam);
 }

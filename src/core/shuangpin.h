@@ -49,14 +49,18 @@ inline bool HasInitialsPrefix(std::string_view keys, std::string_view prefix) {
 
 // A fifth key can filter a four-key word or continue an explicit sentence.
 // Lookup and selection must agree about which of those two actions it represents.
-inline bool IsAuxiliaryQuery(std::string_view code, const Scheme& scheme) {
+inline bool IsAuxiliaryQuery(std::string_view code, const Scheme& scheme, bool bridge) {
     return scheme.aux_enabled && !code.empty() && code.size() - 1 == scheme.aux_base_len &&
-           !(scheme.full_pinyin_bridge && HasInitialsPrefix(code, scheme.initials_prefix));
+           !(bridge && HasInitialsPrefix(code, scheme.initials_prefix));
+}
+
+inline bool IsAuxiliaryQuery(std::string_view code, const Scheme& scheme) {
+    return IsAuxiliaryQuery(code, scheme, scheme.full_pinyin_bridge);
 }
 
 // The returned spelling is for the query only. Keep raw_keys for display and lookup.
 PinyinExpansion ExpandForFullPinyin(std::string_view raw_keys,
-                                    const AliasEngine& aliases,
+                                    const Scheme& scheme,
                                     bool aux_enabled = true,
                                     std::size_t aux_base_len = 4,
                                     std::string_view initials_prefix = "o",

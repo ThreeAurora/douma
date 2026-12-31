@@ -15,6 +15,9 @@
 
 namespace douma::core {
 
+class AuxTable;
+struct InsertionPlan;
+struct PlanRequest;
 struct PackedTable;
 struct PersonalTable;
 
@@ -37,7 +40,7 @@ struct ImportReport {
 };
 
 // Pure table dictionary (Fcitx5 TableBasedDictionary-inspired):
-// handles parsing, prefix/exact lookup, and file modification hot-reload.
+// handles parsing and prefix/exact lookup.
 class CodeTable {
 public:
     bool Load(const std::filesystem::path& path);
@@ -48,8 +51,6 @@ public:
     // Legacy rows replace a group. code=N,word inserts or moves a word;
     // -code word hides one. Invalid rows reject the entire edit.
     bool ApplyOverrides(std::istream& input);
-    bool ReloadIfChanged(const std::filesystem::path& path);
-    bool NeedsReload(const std::filesystem::path& path) const;
 
     bool loaded() const { return loaded_; }
     std::size_t size() const;
@@ -60,26 +61,26 @@ public:
                                     bool exclude_abbreviated = false) const;
 
     // Lookup across original code + alias variants, interleaving rank-by-rank.
+    // Pass nullptr for literal lookup without aliases.
     std::vector<std::string> Matches(std::string_view code, std::size_t limit,
-                                     const AliasEngine& aliases,
+                                     const Scheme* aliases,
                                      bool exclude_abbreviated_on_alias = true) const;
 
 private:
-    // Views are confined to synchronous pipeline evaluation. Public callers
+    // Views are confined to synchronous plan construction. Public callers
     // own their strings even after a profile reload.
-    friend class CandidatePipeline;
+    friend InsertionPlan BuildInsertionPlan(const Scheme&, const CodeTable&, const AuxTable*,
+                                            const PlanRequest&);
     template<class Word>
     std::vector<Word> LookupImpl(std::string_view code, std::size_t limit, bool filter) const;
     std::vector<std::string_view> MatchViews(std::string_view code, std::size_t limit,
-                                             const AliasEngine& aliases, bool filter) const;
+                                             const Scheme* aliases, bool filter) const;
     std::optional<ImportReport> ReadRows(std::istream& input, ImportFormat format, bool allow_empty);
     void Install(std::vector<TableEntry> entries);
     void Publish(std::shared_ptr<const PackedTable> data);
     std::shared_ptr<const PackedTable> data_;
     std::shared_ptr<const PersonalTable> personal_;
     bool loaded_ = false;
-    std::filesystem::file_time_type last_write_time_{};
-    std::uintmax_t last_file_size_ = 0;
 };
 
 }  // namespace douma::core

@@ -333,7 +333,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int) {
 
     HostConfig cfg;
     cfg.dll_path = dll_path;
-    cfg.table_path = SelectionPath(g_data_dir);
+    cfg.data_dir = g_data_dir;
     cfg.enabled = ReadRegDword(L"Enabled", 1u) != 0;
     cfg.single_char = ReadRegDword(L"SingleCharMode", 0u) != 0;
     cfg.full_pinyin_bridge = ReadRegDword(L"FullPinyinBridge", 0u) != 0;

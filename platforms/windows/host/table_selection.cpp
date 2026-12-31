@@ -26,6 +26,34 @@ fs::path Resolve(const std::vector<fs::path>& files, std::string_view name) {
     }
     return {};
 }
+
+void AppendLegacyProfiles(const fs::path& dir, TableFiles& files) {
+    std::error_code ec;
+    // Keep previously imported profiles available without moving their files.
+    const core::ProfileLibrary legacy(dir);
+    for (const auto& name : legacy.Names()) {
+        const auto folder = legacy.Directory(name).lexically_relative(dir);
+        if (Regular(dir / folder / "code_table.txt")) files.tables.push_back(folder / "code_table.txt");
+        const auto aux = folder / "aux1.tsv";
+        if (Regular(dir / aux) && fs::file_size(dir / aux, ec) > 0 && !ec) files.auxiliary.push_back(aux);
+    }
+}
+
+TableSelection ReadSelection(const fs::path& dir, const TableFiles* files) {
+    const auto saved = core::ReadFileBytes(SelectionPath(dir));
+    if (!saved || !saved->starts_with(header)) return {};
+    std::string_view names(*saved);
+    names.remove_prefix(header.size());
+    const auto split = names.find('\n');
+    if (split == names.npos) return {};
+    TableFiles scanned;
+    if (!files) {
+        scanned = ScanTables(dir);
+        files = &scanned;
+    }
+    return {Resolve(files->tables, names.substr(0, split)),
+            Resolve(files->auxiliary, names.substr(split + 1))};
+}
 }  // namespace
 
 TableFiles ScanTables(const fs::path& dir) {
@@ -44,27 +72,16 @@ TableFiles ScanTables(const fs::path& dir) {
     std::sort(files.tables.begin(), files.tables.end());
     std::sort(files.auxiliary.begin(), files.auxiliary.end());
 
-    // Keep previously imported profiles available without moving their files.
-    const core::ProfileLibrary legacy(dir);
-    for (const auto& name : legacy.Names()) {
-        const auto folder = legacy.Directory(name).lexically_relative(dir);
-        if (Regular(dir / folder / "code_table.txt")) files.tables.push_back(folder / "code_table.txt");
-        const auto aux = folder / "aux1.tsv";
-        if (Regular(dir / aux) && fs::file_size(dir / aux, ec) > 0 && !ec) files.auxiliary.push_back(aux);
-    }
+    AppendLegacyProfiles(dir, files);
     return files;
 }
 
 TableSelection TableSelection::Read(const fs::path& dir) {
-    const auto saved = core::ReadFileBytes(SelectionPath(dir));
-    if (!saved || !saved->starts_with(header)) return {};
-    std::string_view names(*saved);
-    names.remove_prefix(header.size());
-    const auto split = names.find('\n');
-    if (split == names.npos) return {};
-    const auto files = ScanTables(dir);
-    return {Resolve(files.tables, names.substr(0, split)),
-            Resolve(files.auxiliary, names.substr(split + 1))};
+    return ReadSelection(dir, nullptr);
+}
+
+TableSelection TableSelection::Read(const fs::path& dir, const TableFiles& files) {
+    return ReadSelection(dir, &files);
 }
 
 bool TableSelection::Save(const fs::path& dir) const {

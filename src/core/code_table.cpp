@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <fstream>
 #include <unordered_set>
-#include <system_error>
 
 namespace douma::core {
 namespace {
@@ -51,41 +50,11 @@ void CodeTable::Publish(std::shared_ptr<const PackedTable> data) {
     personal_.reset();
     data_ = std::move(data);
     loaded_ = true;
-    last_write_time_ = {};
-    last_file_size_ = 0;
 }
 
 bool CodeTable::Load(const std::filesystem::path& path) {
-    std::error_code ec;
-    const auto mtime = std::filesystem::last_write_time(path, ec);
-    const auto fsize = std::filesystem::file_size(path, ec);
-
     std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return false;
-    }
-    if (!LoadFromStream(input)) {
-        return false;
-    }
-    if (!ec) {
-        last_write_time_ = mtime;
-        last_file_size_ = fsize;
-    }
-    return true;
-}
-
-bool CodeTable::ReloadIfChanged(const std::filesystem::path& path) {
-    return NeedsReload(path) ? Load(path) : loaded_;
-}
-
-bool CodeTable::NeedsReload(const std::filesystem::path& path) const {
-    std::error_code ec;
-    const auto mtime = std::filesystem::last_write_time(path, ec);
-    if (ec) {
-        return false;
-    }
-    const auto fsize = std::filesystem::file_size(path, ec);
-    return !ec && (!loaded_ || mtime != last_write_time_ || fsize != last_file_size_);
+    return input && LoadFromStream(input);
 }
 
 std::vector<std::string> CodeTable::Lookup(std::string_view code, std::size_t limit,
@@ -196,19 +165,19 @@ std::vector<Word> CodeTable::LookupImpl(std::string_view code, std::size_t limit
 }
 
 std::vector<std::string> CodeTable::Matches(std::string_view code, std::size_t limit,
-                                            const AliasEngine& aliases,
+                                            const Scheme* aliases,
                                             bool exclude_abbreviated_on_alias) const {
     auto words = MatchViews(code, limit, aliases, exclude_abbreviated_on_alias);
     return {words.begin(), words.end()};
 }
 
 std::vector<std::string_view> CodeTable::MatchViews(std::string_view code, std::size_t limit,
-                                                    const AliasEngine& aliases,
+                                                    const Scheme* aliases,
                                                     bool exclude_abbreviated_on_alias) const {
     if (code.empty() || limit == 0) {
         return {};
     }
-    const auto variants = aliases.ExpandVariants(code, true);
+    const auto variants = aliases ? ExpandVariants(*aliases, code, true) : std::vector<std::string>{};
     if (variants.size() <= 1) {
         return LookupImpl<std::string_view>(code, limit, false);
     }

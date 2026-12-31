@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <filesystem>
 #include <istream>
 #include <string>
 #include <vector>
@@ -76,9 +75,8 @@ Scheme DefaultJdeScheme();
 // Built-in generic table scheme (Wubi / Zhengma / plain code table).
 Scheme GenericTableScheme();
 
-// Apply optional INI-style overrides from a stream or file (scheme.ini).
+// Apply optional INI-style overrides from a scheme.ini stream.
 // Unknown keys are ignored; unknown presets and read errors fail.
 bool LoadSchemeOverrides(std::istream& input, Scheme& scheme);
-bool LoadSchemeOverridesFile(const std::filesystem::path& path, Scheme& scheme);
 
 }  // namespace douma::core

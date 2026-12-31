@@ -4,7 +4,6 @@
 #include "common/unicode.h"
 
 #include <fstream>
-#include <system_error>
 
 namespace douma::core {
 
@@ -42,38 +41,8 @@ bool AuxTable::LoadFromStream(std::istream& input) {
 }
 
 bool AuxTable::Load(const std::filesystem::path& path) {
-    std::error_code ec;
-    const auto mtime = std::filesystem::last_write_time(path, ec);
-    const auto fsize = std::filesystem::file_size(path, ec);
-
     std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return false;
-    }
-    if (!LoadFromStream(input)) {
-        return false;
-    }
-    if (!ec) {
-        last_write_time_ = mtime;
-        last_file_size_ = fsize;
-    }
-    return true;
-}
-
-bool AuxTable::ReloadIfChanged(const std::filesystem::path& path) {
-    std::error_code ec;
-    const auto mtime = std::filesystem::last_write_time(path, ec);
-    if (ec) {
-        return loaded_;
-    }
-    const auto fsize = std::filesystem::file_size(path, ec);
-    if (ec) {
-        return loaded_;
-    }
-    if (loaded_ && mtime == last_write_time_ && fsize == last_file_size_) {
-        return true;
-    }
-    return Load(path);
+    return input && LoadFromStream(input);
 }
 
 bool AuxTable::WordHasAux(std::string_view utf8_word, char aux) const {

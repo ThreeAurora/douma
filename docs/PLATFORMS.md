@@ -28,10 +28,10 @@ Windows 官方常用语实测中，`dmaq` 同时绑定甲、乙后，乙在第�
 
 | 改动类型 | 维护入口 | 应一起提交的验证 |
 |---|---|---|
-| 码表导入、方案、别名与辅助码 | [共享核心](../src/core/) 中的 `import.cpp`、`scheme.cpp`、`alias_rule.cpp` 和 `aux_table.cpp` | [核心规则测试](../tests/core_tests.cpp)，使用不含私人词库的最小样例 |
-| 候选合并、分页、过期选择 | [候选管线](../src/core/pipeline.cpp)、[引擎](../src/core/engine.cpp)、[会话](../src/core/session.cpp) | [引擎测试](../tests/engine_tests.cpp)和[会话测试](../tests/session_tests.cpp)，明确给定的原生候选 |
-| 桌面键盘、鼠标、窗口焦点、托盘 | [Windows 端](../platforms/windows/) | [Windows 适配测试](../tests/windows_adapter_tests.cpp)及普通编辑框、浏览器编辑框实测 |
-| 触屏、键盘模式、生命周期、状态页 | [Android 端](../platforms/android/) | [Android 适配测试](../tests/android_adapter_tests.cpp)及真机点选、空格、切换应用实测 |
+| 码表导入、方案、别名与辅助码 | [共享核心](../src/core/) 中的 `code_table_import.cpp`、`scheme.cpp`、`alias_rule.cpp` 和 `aux_table.cpp` | [核心规则测试](../tests/core_tests.cpp)，使用不含私人词库的最小样例 |
+| 候选合并、分页、过期选择 | [候选筛选与合并](../src/core/engine.cpp)、[会话](../src/core/session.cpp) | [引擎测试](../tests/engine_tests.cpp)和[会话测试](../tests/session_tests.cpp)，明确给定的原生候选 |
+| 桌面键盘、鼠标、窗口焦点、托盘 | [Windows 端](../platforms/windows/) | [按键与候选测试](../tests/windows_host_tests.cpp)、[Windows 适配测试](../tests/windows_adapter_tests.cpp)及普通编辑框、浏览器编辑框实测 |
+| 触屏、键盘模式、生命周期、状态页 | [Android 端](../platforms/android/) | [选词与提交测试](../tests/DoumaSessionStateTest.java)、[Android 适配测试](../tests/android_adapter_tests.cpp)及真机点选、空格、切换应用实测 |
 
 **定位问题时先固定输入条件。** 两端使用同一方案、码表、原码、页长和模拟原生候选。如果离线结果已错，先看共享规则。如果离线一致但一端显示或提交错误，记录该端的操作和页面变化。真实设备上原生联想不同，单凭整页候选不同不能判定为豆码缺陷。
 

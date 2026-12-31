@@ -147,7 +147,7 @@ Windows 托盘程序首次运行时释放内置码表和辅助码，保留目录
 
 - **方案规则**　`Scheme` 默认使用简单鹤音形。从两码起支持别名映射（如 `xo → xq`）。四码后加一个字母可按辅助码筛选双字词。四码首项 ① 给豆包原生首选让位，`ofyu` 例外。一码至三码最多提供 3 个码表候选。单字模式默认对四码只保留单字，并优先保留原生首选。全拼转换规则见[双拼与简句](pinyin.md)。
 - **词库导入**　支持普通带权码表（`编码\t词[\t权重]`）、手心 / 百度 `码=位次,词`、搜狗 `码,位次=词` 和 Rime 词典的制表符数据段。
-- **候选处理**　`CandidatePipeline::Evaluate` 先过滤再截断，计算固定窗口的插入位置。`Engine::Compose` 负责展开分页。`InputSession` 管理请求编号、页面 `revision`、翻页、选词、原生快照（等待、不可用、已确认）和 `yield_native`。
+- **候选处理**　`Engine::Compose` 先调用 `BuildInsertionPlan` 筛选码表候选、确定插入位置，再调用 `MergeCandidates` 合并原生候选。`InputSession` 管理请求编号、页面 `revision`、翻页、选词、原生快照（等待、不可用、已确认）和 `yield_native`。
 - **性能**　一码至三码预计算前三项，四码使用位图定位候选区间，长码复用前四码的区间。[性能测试](../benchmarks/README.md) · [版本对比](../benchmarks/PERFORMANCE.md)
 
 ```cpp

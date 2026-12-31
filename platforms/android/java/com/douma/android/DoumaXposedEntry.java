@@ -56,21 +56,9 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     private static final int ARG_OFFSETS = 18;
     private static final int ARG_MODE = 27;
 
-    // KeyboardInputMode values in Doubao 1.5.10.
-    private static final int MODE_PY26 = 0;
-    private static final int MODE_PY9 = 1;
-    private static final int MODE_ENGLISH26 = 2;
-    private static final int MODE_DOUBLE_SPELL = 3;
-    private static final int MODE_HANDWRITING = 4;
-    private static final int MODE_STROKE = 5;
-    private static final int MODE_WUBI = 6;
-
     private static final int FN_KEY_SPACE = 0x03;
     private static final int FN_KEY_SPACE_ALT = 0x21;
 
-    private static final long CLICK_TTL_MS = 2500L;
-    private static final long SPACE_TTL_MS = 1500L;
-    private static final long STALE_GUARD_MS = 100L;
     private static final long RELOAD_CHECK_INTERVAL_MS = 5000L;
     private static final int DEFAULT_PAGE_SIZE = 24;
 
@@ -105,37 +93,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     private static volatile String loadedStamp = "";
     private static volatile long lastReloadCheckAt = 0L;
 
-    // Active Douma merged page snapshot.
-    private static volatile DoumaCore.CandidatePage lastPage;
-    private static volatile String lastCode = "";
-    private static volatile String lastEngineFirst = "";
-    private static volatile int lastMode = -1;
-    private static volatile long snapshotAt = 0L;
-
-    // Displayed candidate bar snapshot (including pure-Doubao / English / long-sentence frames).
-    private static volatile String barCode = "";
-    private static volatile String[] barWords;
-    private static volatile String[] origWords;
-
-    // Composing text freshness tracking (stale-snapshot guard for fast typing).
-    private static volatile String lastComposing = "";
-    private static volatile long composingAt = 0L;
-
-    // Pending click commit override (tap / overlay key replay).
-    private static volatile String pendingClickText = "";
-    private static volatile long pendingClickAt = 0L;
-    private static volatile long lastTapAt = 0L;
-
-    // Space key commit arming.
-    private static volatile boolean spaceArmed = false;
-    private static volatile long spaceAt = 0L;
-    private static volatile long lastArmAt = 0L;
-
-    // Long-sentence segmented selection tracking.
-    private static volatile int lastSnapshotCodeLen = 0;
-    private static volatile boolean pendingPartialClick = false;
-    private static volatile int clickedCodeLen = 0;
-    private static volatile boolean inPartialSelection = false;
+    private static final DoumaSessionState SESSION = new DoumaSessionState();
 
     // Reflection & replay templates for KeyboardJni.
     private static volatile Class<?> keyboardJniClass;
@@ -146,7 +104,6 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     private static volatile Field asrInputField;
     private static volatile Object[] candUpTemplate;
     private static volatile Object[] execCommitTemplate;
-    private static volatile boolean selfInvokingCandidate = false;
 
     @Override
     public void initZygote(StartupParam startupParam) {
@@ -228,10 +185,7 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 new DoumaOverlayController.HostBridge() {
                     @Override
                     public int currentCandidateCount() {
-                        DoumaCore.CandidatePage p = lastPage;
-                        if (p != null && p.items != null) return p.items.length;
-                        String[] bw = barWords;
-                        return bw != null ? bw.length : 0;
+                        return SESSION.candidateCount();
                     }
 
                     @Override
@@ -290,22 +244,16 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
 
     private static void onCandidateSnapshot(Object[] args) {
         // Never swap dictionaries between a displayed candidate and its commit.
-        if (barCode.isEmpty()) publishProfile();
+        if (SESSION.bar().code.isEmpty()) publishProfile();
         maybeCheckHotReload();
-        snapshotAt = System.currentTimeMillis();
-        barCode = "";
-        barWords = null;
-        origWords = null;
+        long snapshotAt = System.currentTimeMillis();
+        SESSION.publishBar(DoumaSessionState.BarSnapshot.EMPTY);
 
         if (args == null || args.length <= ARG_MODE) {
             clearAllState(true);
             return;
         }
-        if (args[ARG_MODE] instanceof Integer) {
-            lastMode = (Integer) args[ARG_MODE];
-        } else {
-            lastMode = -1;
-        }
+        int mode = args[ARG_MODE] instanceof Integer ? (Integer) args[ARG_MODE] : -1;
 
         String code = args[ARG_CODE] instanceof CharSequence ? args[ARG_CODE].toString() : "";
         String[] nativeWords = args[ARG_WORDS] instanceof String[] ? (String[]) args[ARG_WORDS] : null;
@@ -317,59 +265,45 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
 
         // Always record displayed bar words so touch 2/3 overlay keys work across all allowed
         // boards (including English 26-key, pure Doubao mode, and long sentences).
-        barCode = code;
-        barWords = nativeWords.clone();
-        origWords = nativeWords.clone();
+        SESSION.publishBar(new DoumaSessionState.BarSnapshot(code, nativeWords, nativeWords));
 
-        if (!isSupportedDictMode(lastMode)) {
-            clearMergedSnapshot();
-            resetPartialSelection();
+        if (!DoumaSessionState.isSupportedDictMode(mode)) {
+            SESSION.clearMergedSnapshot();
+            SESSION.resetPartialSelection();
             DoumaCore current = core;
             if (current != null) current.reset();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
 
-        // Detect segmented long-sentence selection: tapped a candidate, did not commit,
-        // and the remaining composition shortened -> yield trailing segments to native Doubao.
-        if (pendingPartialClick) {
-            if (code.length() < clickedCodeLen) {
-                inPartialSelection = true;
-                pendingPartialClick = false;
-            } else if (code.length() > clickedCodeLen) {
-                pendingPartialClick = false;
-            }
-        }
-        lastSnapshotCodeLen = code.length();
-
-        if (inPartialSelection || !enabled) {
-            clearMergedSnapshot();
+        if (SESSION.onSnapshotCode(code) || !enabled) {
+            SESSION.clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
 
         DoumaCore engine = core;
         if (engine == null) {
-            clearMergedSnapshot();
+            SESSION.clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
 
         long req = engine.updateComposition(code);
         if (req == 0) {
-            clearMergedSnapshot();
+            SESSION.clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
         if (!engine.applyNative(req, nativeWords, null)) {
-            clearMergedSnapshot();
+            SESSION.clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
 
         DoumaCore.CandidatePage page = engine.getBar();
         if (page == null || page.items == null || page.items.length == 0) {
-            clearMergedSnapshot();
+            SESSION.clearMergedSnapshot();
             DoumaOverlayController.onSnapshotAvailable(nativeWords.length);
             return;
         }
@@ -391,23 +325,10 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         args[ARG_TYPES] = remapIntArray(args[ARG_TYPES], page.items, normalTypeSeed);
         args[ARG_OFFSETS] = remapOffsetsArray(args[ARG_OFFSETS], count);
 
-        if (!code.equals(lastCode)) {
-            disarmPendingClick();
-            spaceArmed = false;
-        }
-
-        lastPage = page;
-        lastCode = code;
-        lastEngineFirst = nativeWords[0] != null ? nativeWords[0] : "";
-        barWords = mergedWords;
+        SESSION.publishMerged(new DoumaSessionState.CandidateSnapshot(
+                page, code, nativeWords[0], mode, snapshotAt));
+        SESSION.publishBar(new DoumaSessionState.BarSnapshot(code, mergedWords, nativeWords));
         DoumaOverlayController.onSnapshotAvailable(count);
-    }
-
-    private static boolean isSupportedDictMode(int mode) {
-        return mode == MODE_PY26
-                || mode == MODE_PY9
-                || mode == MODE_DOUBLE_SPELL
-                || mode == MODE_WUBI;
     }
 
     // =====================================================================
@@ -429,43 +350,30 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             XposedBridge.hookMethod(candDownMethodRef, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    spaceArmed = false;
+                    SESSION.disarmSpace();
                 }
             });
         }
     }
 
     private static void onCandidateUp(XC_MethodHook.MethodHookParam param) {
-        spaceArmed = false;
-        lastTapAt = System.currentTimeMillis();
+        SESSION.onCandidateUp(System.currentTimeMillis());
 
         Object[] args = param.args;
         if (args == null || args.length < 3) return;
         candUpTemplate = args.clone();
 
-        if (selfInvokingCandidate) return;
+        if (SESSION.isReplaying()) return;
 
         int kind = args[0] instanceof Integer ? (Integer) args[0] : -1;
         if (kind != 0) return;
         int slot = args[1] instanceof Integer ? (Integer) args[1] : -1;
         String tapCode = (args.length > 5 && args[5] instanceof String) ? (String) args[5] : "";
 
-        int baseLen = !tapCode.isEmpty() ? tapCode.length() : lastSnapshotCodeLen;
-        if (baseLen > 0) {
-            clickedCodeLen = baseLen;
-            pendingPartialClick = true;
-        }
-
-        DoumaCore.CandidatePage page = lastPage;
-        if (page == null || page.items == null || slot < 0 || slot >= page.items.length) {
-            return;
-        }
-        String pageCode = lastCode;
-        if (!tapCode.isEmpty() && !pageCode.isEmpty() && !tapCode.equals(pageCode)) {
-            return;
-        }
-
-        final DoumaCore.Choice chosen = page.items[slot];
+        SESSION.onTapCode(tapCode);
+        DoumaSessionState.CandidateSnapshot page = SESSION.snapshot();
+        String pageCode = page.code;
+        final DoumaCore.Choice chosen = page.tapped(slot, tapCode);
         if (chosen == null || chosen.text == null || chosen.text.isEmpty()) return;
 
         // On Doubao 1.5.10, hijacking ordinary candidate taps (kind == 0) and replaying clean
@@ -487,58 +395,37 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         if (chosen.nativeIndex >= 0) {
             args[1] = chosen.nativeIndex;
             if (args[2] instanceof Integer) args[2] = chosen.nativeIndex;
-            disarmPendingClick();
+            SESSION.disarmPendingClick();
         } else if (!chosen.yieldNative) {
-            int replayIdx = pickBestNativeReplaySlot(chosen.text);
+            int replayIdx = SESSION.pickBestNativeReplaySlot(chosen.text);
             args[1] = replayIdx;
             if (args[2] instanceof Integer) args[2] = replayIdx;
-            armPendingClick(chosen.text);
+            SESSION.armPendingClick(chosen.text, System.currentTimeMillis());
         }
     }
 
     private static void handleOverlayKeyClick(int slotIndex0Based) {
-        DoumaCore.CandidatePage page = lastPage;
         DoumaCore engine = core;
-        DoumaCore.Choice chosen = null;
-        String code = lastCode;
-
-        if (page != null && page.items != null && slotIndex0Based >= 0
-                && slotIndex0Based < page.items.length) {
-            if (engine != null && (slotIndex0Based == 1 || slotIndex0Based == 2)) {
-                chosen = engine.selectOverlayKey(page.revision, slotIndex0Based + 1);
-            }
-            if (chosen == null) {
-                chosen = page.items[slotIndex0Based];
-            }
-        } else {
-            String[] bw = barWords;
-            if (bw != null && slotIndex0Based >= 0 && slotIndex0Based < bw.length
-                    && bw[slotIndex0Based] != null && !bw[slotIndex0Based].isEmpty()) {
-                chosen = new DoumaCore.Choice(bw[slotIndex0Based], slotIndex0Based, false);
-                code = barCode;
-            }
-        }
+        DoumaSessionState.Selection selection = SESSION.overlay(slotIndex0Based,
+                engine == null ? null : engine::selectOverlayKey);
+        DoumaCore.Choice chosen = selection.choice;
 
         DoumaOverlayController.hide();
         if (chosen == null || chosen.text == null || chosen.text.isEmpty()) return;
 
-        lastTapAt = System.currentTimeMillis();
-        if (code != null && !code.isEmpty()) {
-            clickedCodeLen = code.length();
-            pendingPartialClick = true;
-        }
-        replayCandidateSelection(code != null ? code : "", chosen);
+        SESSION.onOverlayTap(selection.code, System.currentTimeMillis());
+        replayCandidateSelection(selection.code, chosen);
     }
 
     private static void replayCandidateSelection(String code, DoumaCore.Choice chosen) {
         boolean injected = (chosen.nativeIndex < 0 && !chosen.yieldNative);
         int replayIdx;
         if (injected) {
-            replayIdx = pickBestNativeReplaySlot(chosen.text);
-            armPendingClick(chosen.text);
+            replayIdx = SESSION.pickBestNativeReplaySlot(chosen.text);
+            SESSION.armPendingClick(chosen.text, System.currentTimeMillis());
         } else {
             replayIdx = chosen.nativeIndex >= 0 ? chosen.nativeIndex : 0;
-            disarmPendingClick();
+            SESSION.disarmPendingClick();
         }
 
         boolean invoked = false;
@@ -560,13 +447,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 }
                 Object[] upArgs = buildCandidateUpArgs(
                         upMethod.getParameterTypes().length, code, replayIdx, chosen.text);
-                selfInvokingCandidate = true;
-                try {
-                    upMethod.invoke(inst, upArgs);
-                    invoked = true;
-                } finally {
-                    selfInvokingCandidate = false;
-                }
+                SESSION.replay(() -> upMethod.invoke(inst, upArgs));
+                invoked = true;
             }
         } catch (Throwable t) {
             Log.e(TAG, "replayCandidateSelection failed for " + chosen.text, t);
@@ -583,37 +465,11 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 a[0] = chosen.text;
                 if (a[3] instanceof CharSequence) a[3] = "";
                 if (a[4] instanceof CharSequence) a[4] = chosen.text;
-                selfInvokingCandidate = true;
-                try {
-                    em.invoke(null, a);
-                } finally {
-                    selfInvokingCandidate = false;
-                }
+                SESSION.replay(() -> em.invoke(null, a));
             }
         } catch (Throwable t) {
             Log.e(TAG, "executeCommit fallback failed", t);
         }
-    }
-
-    private static int pickBestNativeReplaySlot(String word) {
-        String[] orig = origWords;
-        if (orig != null && word != null) {
-            for (int i = 0; i < orig.length; ++i) {
-                if (word.equals(orig[i])) return i;
-            }
-        }
-        DoumaCore.CandidatePage page = lastPage;
-        if (page != null && page.items != null) {
-            int limit = Math.min(8, page.items.length);
-            for (int i = 0; i < limit; ++i) {
-                int ni = page.items[i].nativeIndex;
-                String text = page.items[i].text;
-                if (ni >= 0 && text != null && !text.isEmpty() && !"手写找字".equals(text)) {
-                    return ni;
-                }
-            }
-        }
-        return 0;
     }
 
     private static Object[] buildCandidateUpArgs(int paramCount, String code, int index, String word) {
@@ -679,29 +535,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     }
 
     private static void armSpace(Object kbJniInstance) {
-        lastArmAt = System.currentTimeMillis();
-        if (!enabled || !isSupportedDictMode(lastMode)) return;
-        DoumaCore.CandidatePage page = lastPage;
-        if (page == null || page.items == null || page.items.length == 0) return;
-
-        DoumaCore.Choice first = page.items[0];
-        if (first.nativeIndex >= 0 || first.yieldNative
-                || first.text == null || first.text.isEmpty()) {
-            return;
-        }
-
-        // isAsrInput can stay true briefly after voice input; only yield to voice when the
-        // actual composing string does not match our snapshot code.
-        if (isVoiceInputActive(kbJniInstance)) {
-            String cur = normalizeCode(lastComposing);
-            String snap = normalizeCode(lastCode);
-            if (cur.isEmpty() || !cur.equals(snap)) return;
-        }
-
-        if (isSnapshotStale(lastCode, lastArmAt)) return;
-
-        spaceArmed = true;
-        spaceAt = lastArmAt;
+        long now = System.currentTimeMillis();
+        if (enabled) SESSION.armSpace(now, () -> isVoiceInputActive(kbJniInstance));
     }
 
     private static void hookDoCommitAndExecuteCommit(Class<?> keyboardJni) {
@@ -741,11 +576,11 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
         execCommitTemplate = args.clone();
 
         try {
-            resetPartialSelection();
+            SESSION.resetPartialSelection();
             long now = System.currentTimeMillis();
 
             // 1) Pending click/overlay override.
-            String clickTarget = consumeClickIfApplicable(args[0].toString(), now);
+            String clickTarget = SESSION.clickOverride(args[0].toString(), now, true);
             if (clickTarget != null) {
                 args[0] = clickTarget;
                 if (args.length > 3 && args[3] instanceof CharSequence) {
@@ -755,7 +590,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             }
 
             // 2) Space / punctuation first-candidate alignment.
-            String spaceReplacement = resolveSpaceOrFirstOverride(args[0].toString(), now, true);
+            String spaceReplacement = SESSION.resolveSpaceOrFirstOverride(
+                    args[0].toString(), now, true, DoumaOverlayController.isRecentEnterKeyTap(now));
             if (spaceReplacement != null) {
                 args[0] = spaceReplacement;
                 if (args.length > 3 && args[3] instanceof CharSequence
@@ -771,10 +607,10 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     private static void onDoCommit(Object[] args) {
         if (args == null || args.length < 1 || !(args[0] instanceof CharSequence)) return;
         try {
-            resetPartialSelection();
+            SESSION.resetPartialSelection();
             long now = System.currentTimeMillis();
 
-            String clickTarget = peekClickIfApplicable(args[0].toString(), now);
+            String clickTarget = SESSION.clickOverride(args[0].toString(), now, false);
             if (clickTarget != null) {
                 args[0] = clickTarget;
                 if (args.length >= 4 && args[3] instanceof CharSequence) {
@@ -783,7 +619,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                 return;
             }
 
-            String spaceReplacement = resolveSpaceOrFirstOverride(args[0].toString(), now, false);
+            String spaceReplacement = SESSION.resolveSpaceOrFirstOverride(
+                    args[0].toString(), now, false, false);
             if (spaceReplacement != null) {
                 args[0] = spaceReplacement;
                 if (args.length >= 4 && args[3] instanceof CharSequence
@@ -835,9 +672,9 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         Object a0 = (param.args != null && param.args.length > 0) ? param.args[0] : null;
-                        lastComposing = a0 instanceof CharSequence ? a0.toString() : "";
-                        composingAt = System.currentTimeMillis();
-                        if (lastComposing.trim().isEmpty()) {
+                        String text = a0 instanceof CharSequence ? a0.toString() : "";
+                        SESSION.onComposing(text, System.currentTimeMillis());
+                        if (text.trim().isEmpty()) {
                             DoumaOverlayController.hide();
                         }
                     }
@@ -858,17 +695,18 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     private static void onCommitText(Object[] args) {
         if (args == null || args.length < 1 || !(args[0] instanceof CharSequence)) return;
         try {
-            resetPartialSelection();
+            SESSION.resetPartialSelection();
             long now = System.currentTimeMillis();
             String cur = args[0].toString();
 
-            String clickTarget = consumeClickIfApplicable(cur, now);
+            String clickTarget = SESSION.clickOverride(cur, now, true);
             if (clickTarget != null) {
                 args[0] = clickTarget;
                 return;
             }
 
-            String spaceReplacement = resolveSpaceOrFirstOverride(cur, now, false);
+            String spaceReplacement = SESSION.resolveSpaceOrFirstOverride(
+                    cur, now, false, false);
             if (spaceReplacement != null) {
                 args[0] = spaceReplacement;
             }
@@ -934,106 +772,6 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
             } catch (Throwable ignored) {
             }
         }
-    }
-
-    // =====================================================================
-    // Override Decision Helpers
-    // =====================================================================
-
-    private static String peekClickIfApplicable(String committed, long now) {
-        String target = pendingClickText;
-        if (target == null || target.isEmpty()) return null;
-        if (now - pendingClickAt > CLICK_TTL_MS) {
-            disarmPendingClick();
-            return null;
-        }
-        if (committed.equals(target) || committed.endsWith(target)) return null;
-        if (committed.length() > 6) return null;
-        return target;
-    }
-
-    private static String consumeClickIfApplicable(String committed, long now) {
-        String target = pendingClickText;
-        if (target == null || target.isEmpty()) return null;
-        if (now - pendingClickAt > CLICK_TTL_MS) {
-            disarmPendingClick();
-            return null;
-        }
-        disarmPendingClick();
-        if (committed.equals(target) || committed.endsWith(target)) return null;
-        if (committed.length() > 6) return null;
-        return target;
-    }
-
-    private static String resolveSpaceOrFirstOverride(String origin, long now, boolean allowFirstFix) {
-        DoumaCore.CandidatePage page = lastPage;
-        if (page == null || page.items == null || page.items.length == 0) {
-            spaceArmed = false;
-            return null;
-        }
-        DoumaCore.Choice first = page.items[0];
-        if (first == null || first.nativeIndex >= 0 || first.yieldNative
-                || first.text == null || first.text.isEmpty() || first.text.equals(origin)) {
-            spaceArmed = false;
-            return null;
-        }
-
-        boolean armed = spaceArmed;
-        boolean armFresh = armed && (now - spaceAt <= SPACE_TTL_MS);
-        if (armed) spaceArmed = false;
-
-        if (isSnapshotStale(lastCode, now)) return null;
-
-        boolean allowed = armFresh;
-        if (!allowed && allowFirstFix) {
-            allowed = shouldFirstCommitFix(origin, now);
-        }
-        if (!allowed) return null;
-        if (!shouldSpaceReplace(origin, lastEngineFirst, lastCode)) return null;
-        return first.text;
-    }
-
-    private static boolean shouldFirstCommitFix(String origin, long now) {
-        String engFirst = lastEngineFirst;
-        if (engFirst == null || engFirst.isEmpty()) return false;
-        String trimmed = origin.trim();
-        if (!origin.equals(engFirst) && !trimmed.equals(engFirst)) return false;
-        if (now - snapshotAt > 1500L) return false;
-        if (lastTapAt > 0 && now - lastTapAt <= 800L) return false;
-        if (!pendingClickText.isEmpty() && now - pendingClickAt <= CLICK_TTL_MS) return false;
-
-        String comp = normalizeCode(lastComposing);
-        String snap = normalizeCode(lastCode);
-        if (!comp.isEmpty() && !comp.equals(snap)) return false;
-
-        // Do not replace raw Latin letters committed by tapping bottom-right Enter key.
-        if (DoumaOverlayController.isRecentEnterKeyTap(now)) return false;
-        return true;
-    }
-
-    private static boolean isSnapshotStale(String code, long now) {
-        if (code == null || code.isEmpty()) return false;
-        String comp = lastComposing;
-        if (comp == null || comp.isEmpty()) return false;
-        long at = composingAt;
-        if (at <= 0 || now - at > STALE_GUARD_MS) return false;
-        String cur = normalizeCode(comp);
-        if (cur.isEmpty() || !isAsciiLetters(cur)) return false;
-        String snap = normalizeCode(code);
-        return !cur.equals(snap);
-    }
-
-    private static boolean shouldSpaceReplace(String origin, String engineFirst, String code) {
-        String trimmed = origin.trim();
-        if (trimmed.isEmpty()) return false;
-        if (engineFirst != null && !engineFirst.isEmpty()
-                && (origin.equals(engineFirst) || trimmed.equals(engineFirst))) {
-            return true;
-        }
-        if (code != null && !code.isEmpty() && trimmed.equalsIgnoreCase(code)) {
-            return true;
-        }
-        return containsHan(origin);
     }
 
     private static boolean isVoiceInputActive(Object keyboardJniInstance) {
@@ -1137,35 +875,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     // State Management
     // =====================================================================
 
-    private static void armPendingClick(String text) {
-        pendingClickText = text != null ? text : "";
-        pendingClickAt = System.currentTimeMillis();
-    }
-
-    private static void disarmPendingClick() {
-        pendingClickText = "";
-        pendingClickAt = 0L;
-    }
-
-    private static void clearMergedSnapshot() {
-        lastPage = null;
-        lastCode = "";
-        lastEngineFirst = "";
-    }
-
-    private static void resetPartialSelection() {
-        pendingPartialClick = false;
-        inPartialSelection = false;
-        clickedCodeLen = 0;
-    }
-
     private static void clearAllState(boolean resetCore) {
-        clearMergedSnapshot();
-        resetPartialSelection();
-        barCode = "";
-        barWords = null;
-        origWords = null;
-        spaceArmed = false;
+        SESSION.clearCandidates();
         DoumaOverlayController.hide();
         if (resetCore) {
             DoumaCore engine = core;
@@ -1366,35 +1077,8 @@ public final class DoumaXposedEntry implements IXposedHookZygoteInit, IXposedHoo
     }
 
     // =====================================================================
-    // String & Reflection Utilities
+    // Reflection Utilities
     // =====================================================================
-
-    private static String normalizeCode(String s) {
-        if (s == null) return "";
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '\'' || c == '\u2019' || c == ' ' || c == '\u00a0' || c == '\t') continue;
-            sb.append(Character.toLowerCase(c));
-        }
-        return sb.toString();
-    }
-
-    private static boolean isAsciiLetters(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c < 'a' || c > 'z') return false;
-        }
-        return !s.isEmpty();
-    }
-
-    private static boolean containsHan(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if ((c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF)) return true;
-        }
-        return false;
-    }
 
     private static Method findMethod(Class<?> owner, String name, Class<?>... params) {
         try {

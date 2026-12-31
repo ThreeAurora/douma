@@ -136,7 +136,7 @@ struct Dialog {
 
     void Refresh(HWND window) {
         files = ScanTables(dir);
-        selected = TableSelection::Read(dir);
+        selected = TableSelection::Read(dir, files);
         Fill(window, kTable, files.tables, selected.table);
         Fill(window, kAux, files.auxiliary, selected.aux);
     }
