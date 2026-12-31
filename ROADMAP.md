@@ -2,7 +2,7 @@
 
 豆码让 Windows 和 Android 用户在豆包输入法的原生候选栏中使用个人码表。默认方案是简单鹤。长期目标是让用户通过配置切换方案，两个平台共用一套规则和测试用例。
 
-**[v1.2.0 正式版](https://github.com/ThreeAurora/douma/releases/tag/v1.2.0)** 统一了 Windows 简单鹤一简候选的角标，支持 Windows 豆包 1.2.2.16、1.2.0.15 和 Android 豆包 1.5.10。后续继续补充两端真机回归。
+**[v1.3.0 正式版](https://github.com/ThreeAurora/douma/releases/tag/v1.3.0)** 重构了共享候选引擎、Windows 按键处理和 Android 选词逻辑，补充了双端回归测试，支持 Windows 豆包 1.2.2.16、1.2.0.15 和 Android 豆包 1.5.10。后续继续补充两端真机回归。
 
 [双平台共用部分与协作分工](docs/PLATFORMS.md) · [Beta 发布说明](docs/RELEASE-v0.1.0-beta.1.md) · [开发交接](docs/HANDOFF.md)
 

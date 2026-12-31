@@ -6,11 +6,11 @@
 
 ## 安装豆码
 
-在发布页展开 Assets，按设备选择文件。[豆码 v1.2.0 正式版下载页](https://github.com/ThreeAurora/douma/releases/tag/v1.2.0)
+在发布页展开 Assets，按设备选择文件。[豆码 v1.3.0 正式版下载页](https://github.com/ThreeAurora/douma/releases/tag/v1.3.0)
 
 ### Windows x64
 
-在[豆包输入法官网](https://ime.doubao.com/pc)选择 **Windows 版**，即可下载官方最新版。豆码 v1.2.0 支持 **1.2.2.16** 和 **1.2.0.15**。[查看实测范围](official.md#windows-12216-常驻版)
+在[豆包输入法官网](https://ime.doubao.com/pc)选择 **Windows 版**，即可下载官方最新版。豆码 v1.3.0 支持 **1.2.2.16** 和 **1.2.0.15**。[查看实测范围](official.md#windows-12216-常驻版)
 
 1. 退出旧版豆码或豆包简单鹤，以管理员身份启动 `Douma.exe`。右键系统托盘里的豆码图标，查看“已挂接豆包”和实际版本号。
 2. 在要打字的窗口切到豆包中文，输入 `jde`，按空格选“简单鹤”。输入 `jd` 后，分号选“见到”，单引号选“觉得”。组码期间按 Tab 翻到下一页。
