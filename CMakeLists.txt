@@ -33,6 +33,8 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
     add_library(douma_windows STATIC
         platforms/windows/input_adapter.cpp
         platforms/windows/session_coordinator.cpp
+        platforms/windows/host/keyboard_state.cpp
+        platforms/windows/host/hook_logic.cpp
         platforms/windows/host/table_selection.cpp)
     add_library(douma::windows ALIAS douma_windows)
     target_include_directories(douma_windows PUBLIC platforms/windows)
@@ -165,6 +167,9 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         add_executable(windows_adapter_tests tests/windows_adapter_tests.cpp)
         target_link_libraries(windows_adapter_tests PRIVATE douma::windows)
         add_test(NAME windows_adapter_tests COMMAND windows_adapter_tests)
+        add_executable(windows_host_tests tests/windows_host_tests.cpp)
+        target_link_libraries(windows_host_tests PRIVATE douma::windows)
+        add_test(NAME windows_host_tests COMMAND windows_host_tests)
         add_executable(android_adapter_tests tests/android_adapter_tests.cpp)
         target_link_libraries(android_adapter_tests PRIVATE douma::android)
         add_test(NAME android_adapter_tests COMMAND android_adapter_tests)

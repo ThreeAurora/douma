@@ -5,7 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 
-#include "common/utf8.h"
+#include "hook_logic.h"
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/engine.h"
@@ -89,9 +89,7 @@ std::uint32_t g_loaded_reload_seq = 0;
 
 // 4-code native snapshot cache for 5-key aux filtering within the same session epoch.
 std::mutex g_aux_cache_mutex;
-std::uint64_t g_aux_cache_epoch = 0;
-std::string g_aux_cache_code;
-std::vector<std::string> g_aux_cache_words;
+AuxCache g_aux_cache;
 
 std::string WideToUtf8(const wchar_t* data, std::size_t count) {
     if (!data || !count) return {};
@@ -216,17 +214,15 @@ void InjectDoumaCandidates(void* ranked_result) {
     if (!begin || end < begin) return;
 
     const std::size_t native_count = static_cast<std::size_t>(end - begin);
-    constexpr std::size_t max_ranked = 512;
-    if (native_count > max_ranked) return;
+    const auto window = ReadCount(native_count);
+    if (!window) return;
     if (native_count) g_shared->composing_epoch.store(epoch, std::memory_order_release);
     if (!data->table.size() && !data->scheme.aux_enabled) return;
 
     std::vector<std::string> native_words;
-    native_words.reserve(native_count < 32 ? native_count : 32);
-
-    void* template_cand = native_count > 0 ? begin[0] : nullptr;
-
-    for (std::size_t i = 0; i < native_count && i < 32; ++i) {
+    const auto read_count = *window;
+    native_words.reserve(read_count);
+    for (std::size_t i = 0; i < read_count; ++i) {
         std::string w;
         // Never compact unreadable slots: every index must still refer to its original object.
         if (!ReadCandidateTextUtf8(begin[i], w) && i == 0) return;
@@ -237,20 +233,7 @@ void InjectDoumaCandidates(void* ranked_result) {
     std::vector<std::string> cached_native;
     {
         std::lock_guard<std::mutex> lock(g_aux_cache_mutex);
-        const std::size_t base_len = data->scheme.aux_base_len;
-        if (data->scheme.aux_enabled && raw.size() == base_len) {
-            g_aux_cache_epoch = epoch;
-            g_aux_cache_code = raw;
-            g_aux_cache_words = native_words;
-        } else if (data->scheme.aux_enabled && raw.size() == base_len + 1 &&
-                   g_aux_cache_epoch == epoch && g_aux_cache_code.size() == base_len &&
-                   raw.compare(0, base_len, g_aux_cache_code) == 0) {
-            cached_native = g_aux_cache_words;
-        } else if (g_aux_cache_epoch != epoch) {
-            g_aux_cache_epoch = epoch;
-            g_aux_cache_code.clear();
-            g_aux_cache_words.clear();
-        }
+        cached_native = g_aux_cache.Update(epoch, raw, native_words, data->scheme);
     }
 
     PipelineRequest req;
@@ -273,40 +256,21 @@ void InjectDoumaCandidates(void* ranked_result) {
     auto plan = pipeline.Evaluate(req);
     // A personal table can have arbitrarily many words at one code. Respect
     // the same native list bound when adding entries as when reading them.
-    if (plan.items.size() > max_ranked - native_count) plan.items.resize(max_ranked - native_count);
+    LimitInsertions(plan, native_count);
     if (plan.items.empty()) return;
+
     Snapshot snapshot{raw, std::move(native_words)};
-    // A native homograph can commit only the phonetic part (ping'q, shi'shi'c).
-    // Give the table entry the full spelling and keep the partial native choice.
-    if (plan.aux_mode) {
-        snapshot.kinds.assign(snapshot.words.size(), NativeKind::Partial);
-    } else if (raw.size() == 3 || raw.size() == scheme.single_char_code_len) {
-        // A one-character match can leave the rest of a three- or four-key
-        // code pending (pkq -> ping'q, isih -> chong'chang). This also holds
-        // when personalization puts that partial match first in the list.
-        void* two_character = nullptr;
-        for (std::size_t i = 0; i < snapshot.words.size(); ++i) {
-            const auto length = douma::common::Utf8CharLength(snapshot.words[i]);
-            snapshot.kinds.push_back(length == 1 ? NativeKind::Partial : NativeKind::Plain);
-            if (!two_character && length == 2) two_character = begin[i];
-        }
-        if (two_character && snapshot.kinds.front() == NativeKind::Partial) {
-            template_cand = two_character;
-        }
-    }
+    const auto index = ClassifyNative(snapshot, plan.aux_mode, scheme.single_char_code_len);
+    void* template_cand = index ? begin[*index] : nullptr;
     auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
 
     // Move matching native objects with their metadata intact, before any insert
     // can reallocate the host vector. Leave the unread tail completely untouched.
-    std::array<void*, 32> ordered{};
-    std::size_t count = 0;
-    for (const auto& item : choices) {
-        if (!item.native_index) continue;
-        if (count >= ordered.size() || *item.native_index >= req.native_count) return;
-        ordered[count++] = begin[*item.native_index];
-    }
-    if (count != req.native_count) return;
-    if (count) std::copy_n(ordered.begin(), count, begin);
+    const auto order = ReorderIndices(choices, read_count);
+    if (!order) return;
+    std::array<void*, kNativeWindow> ordered{};
+    for (std::size_t i = 0; i < read_count; ++i) ordered[i] = begin[(*order)[i]];
+    if (read_count) std::copy_n(ordered.begin(), read_count, begin);
     std::uint32_t insert_pos = 0;
     std::uint64_t inserted = 0;
     for (const auto& item : choices) {
