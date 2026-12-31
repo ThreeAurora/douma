@@ -63,12 +63,12 @@
 
 ### P3：整理词表文件归属、配置来源与低风险重复代码
 
-- [ ] 重命名 `src/core/import.cpp` → `src/core/code_table_import.cpp`、`src/core/table_cache.cpp` → `src/core/code_table_cache.cpp`（保持 `packed_table.{h,cpp}` 与 `personal_table.{h,cpp}` 独立）。
-- [ ] 收敛核心 `NormalizePageSize()` 辅助函数，统一 `engine.cpp` / `session.cpp` 中重复的页大小边界逻辑。
-- [ ] 抽取 Windows 内部 UTF-8/UTF-16 转换小工具（显式区分严格与宽松 flags），消除 `host_runtime.cpp` / `service_hook.cpp` / `preview.cpp` 重复实现。
-- [ ] 明确 `HostConfig` 配置来源（显式区分托盘 `data_dir` 模式与 CLI 显式路径模式），把 `douma-selection.ini` 跨进程兼容约定收敛到边界一处；消除 `profile_dialog.cpp` + `TableSelection::Read()` 的双重 `ScanTables()` 扫描。
-- [ ] 收紧 `CMakeLists.txt` 依赖，不再让 `douma_service_hook` 依赖无关的 `InputAdapter`。
-- [ ] **验证门禁**：全套 `ctest` + Python 测试通过 + `compose_diff` 与基线逐字节一致 + Windows 交叉编译通过。
+- [x] 重命名 `src/core/import.cpp` → `src/core/code_table_import.cpp`、`src/core/table_cache.cpp` → `src/core/code_table_cache.cpp`（保持 `packed_table.{h,cpp}` 与 `personal_table.{h,cpp}` 独立）。
+- [x] 收敛核心 `NormalizePageSize()` 辅助函数，统一 `engine.cpp` / `session.cpp` 中重复的页大小边界逻辑。
+- [x] 抽取 Windows 内部 UTF-8/UTF-16 转换小工具（显式区分严格与宽松 flags），消除 `host_runtime.cpp` / `service_hook.cpp` / `preview.cpp` 重复实现。
+- [x] 明确 `HostConfig` 配置来源（显式区分托盘 `data_dir` 模式与 CLI 显式路径模式），把 `douma-selection.ini` 跨进程兼容约定收敛到边界一处；消除 `profile_dialog.cpp` + `TableSelection::Read()` 的双重 `ScanTables()` 扫描。
+- [x] 收紧 `CMakeLists.txt` 依赖，不再让 `douma_service_hook` 依赖无关的 `InputAdapter`。
+- [x] **验证门禁**：全套 `ctest` + Python 测试通过 + `compose_diff` 与基线逐字节一致 + Windows 交叉编译通过。
 
 ### P4：治理 Android `DoumaXposedEntry.java` 状态一致性与可测试性
 

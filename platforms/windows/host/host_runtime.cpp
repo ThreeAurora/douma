@@ -4,6 +4,7 @@
 #include <tlhelp32.h>
 
 #include "table_selection.h"
+#include "win_utf8.h"
 #include "doubao_profile.h"
 
 #include <algorithm>
@@ -20,14 +21,9 @@ using namespace douma::core;
 constexpr WPARAM kImcGetConversionMode = 0x0001;
 constexpr WPARAM kImcGetOpenStatus = 0x0005;
 
-std::string WideToUtf8(const std::wstring& s) {
-    if (s.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
-                                      nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string out(static_cast<std::size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n, nullptr, nullptr);
-    return out;
+std::optional<Profile> LoadConfiguredProfile(const HostConfig& config) {
+    if (!config.data_dir.empty()) return TableSelection::Read(config.data_dir).Load(config.data_dir);
+    return LoadHostProfile(config.table_path, config.aux_path, config.scheme_path);
 }
 
 void CopyUtf8Field(char* dst, std::size_t cap, const std::string& src) {
@@ -111,7 +107,7 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     loaded_entries_out = 0;
     config_ = config;
 
-    auto profile = LoadHostProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadConfiguredProfile(config_);
     if (!profile) return false;
     loaded_entries_out = profile->table.size();
     scheme_ = std::move(profile->scheme);
@@ -143,8 +139,10 @@ bool HostRuntime::Initialize(const HostConfig& config, std::size_t& loaded_entri
     shared_->unload_requested.store(0u, std::memory_order_release);
     shared_->hook_status.store(kHookInit, std::memory_order_release);
 
+    // SharedState v3 identifies tray mode by its selection file path.
+    const auto table_path = !config_.data_dir.empty() ? SelectionPath(config_.data_dir) : config_.table_path;
     CopyUtf8Field(shared_->table_path, sizeof(shared_->table_path),
-                  WideToUtf8(std::filesystem::absolute(config_.table_path).wstring()));
+                  WideToUtf8(std::filesystem::absolute(table_path).wstring()));
     if (!config_.aux_path.empty()) {
         CopyUtf8Field(shared_->aux_path, sizeof(shared_->aux_path),
                       WideToUtf8(std::filesystem::absolute(config_.aux_path).wstring()));
@@ -313,14 +311,15 @@ bool HostRuntime::FullPinyinBridge() const {
 }
 
 bool HostRuntime::TriggerReload() {
-    auto profile = LoadHostProfile(config_.table_path, config_.aux_path, config_.scheme_path);
+    auto profile = LoadConfiguredProfile(config_);
     if (!profile) return false;
     ApplyScheme(std::move(profile->scheme));
     return true;
 }
 
 bool HostRuntime::SelectTables(const TableSelection& selection) {
-    const auto dir = config_.table_path.parent_path().parent_path();
+    if (config_.data_dir.empty()) return false;
+    const auto& dir = config_.data_dir;
     auto profile = selection.Load(dir);
     if (!profile || !selection.Save(dir)) return false;
     ApplyScheme(std::move(profile->scheme));

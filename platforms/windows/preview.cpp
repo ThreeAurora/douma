@@ -9,6 +9,7 @@
 #include "app_icon.h"
 #include "input_adapter.h"
 #include "preview_tsf.h"
+#include "win_utf8.h"
 #include "core/profile.h"
 #include "core/shuangpin.h"
 #include <algorithm>
@@ -35,20 +36,6 @@ constexpr UINT RefreshPinyin = WM_APP + 2;
 constexpr int BridgeId = 4;
 constexpr int InitialsId = 5;
 
-std::string Utf8(const wchar_t* data, int count) {
-    const auto n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, data, count, nullptr, 0, nullptr, nullptr);
-    std::string out(n, 0);
-    if (n) WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, data, count, out.data(), n, nullptr, nullptr);
-    return out;
-}
-
-std::wstring Wide(const std::string& s) {
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
-    std::wstring out(n, 0);
-    if (n) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), out.data(), n);
-    return out;
-}
-
 // No list, or a malformed one, is reported as unreadable rather than empty.
 std::optional<std::vector<std::string>> ReadWords(HIMC context) {
     DWORD lists = 0;
@@ -69,7 +56,7 @@ std::optional<std::vector<std::string>> ReadWords(HIMC context) {
         auto end = start + (size - off) / sizeof(wchar_t);
         auto last = std::find(start, end, L'\0');
         if (last == end) return std::nullopt;
-        words.push_back(Utf8(start, int(last - start)));
+        words.push_back(windows::WideToUtf8({start, static_cast<std::size_t>(last - start)}, true));
     }
     return words;
 }
@@ -83,14 +70,14 @@ void DrawPage() {
         if (item.yield_native)
             text += tsf ? L"等候豆包首选\r\n" : L"请在系统候选窗选择首选词\r\n";
         else
-            text += (item.native_index ? L"原生  " : L"豆码  ") + Wide(item.text) + L"\r\n";
+            text += (item.native_index ? L"原生  " : L"豆码  ") + windows::Utf8ToWide(item.text, true) + L"\r\n";
     }
     SetWindowTextW(results, text.c_str());
     std::wstring source = L"等待系统候选";
     if (p.native == core::NativeState::Unavailable) source = L"系统未提供候选列表";
     if (p.native == core::NativeState::Ready)
         source = L"系统返回 " + std::to_wstring(native ? native->size() : 0) + L" 项";
-    auto summary = L"编码  " + Wide(adapter->raw_code()) + L"     " + source;
+    auto summary = L"编码  " + windows::Utf8ToWide(adapter->raw_code(), true) + L"     " + source;
     if (p.total > 9) summary += L"     第 " + std::to_wstring(p.number + 1) + L" 页";
     SetWindowTextW(status, summary.c_str());
 }
@@ -205,7 +192,7 @@ void RefreshQuery() {
         return;
     }
     std::vector<std::string> words;
-    for (const auto& word : *list) words.push_back(Utf8(word.data(), int(word.size())));
+    for (const auto& word : *list) words.push_back(windows::WideToUtf8(word, true));
     if (native && *native == words) return;
     native = std::move(words);
     adapter->Candidates(adapter->Composition(raw), *native);
@@ -227,21 +214,21 @@ void SelectPinyin(std::size_t slot, std::wstring_view suffix = {}) {
     if (slot >= current.items.size() || current.items[slot].yield_native ||
         (slot < seen.items.size() && !seen.items[slot].yield_native &&
          seen.items[slot].text != current.items[slot].text)) {
-        SetWindowTextW(status, (L"编码  " + Wide(raw) + L"     请按当前候选重新选择").c_str());
+        SetWindowTextW(status, (L"编码  " + windows::Utf8ToWide(raw, true) + L"     请按当前候选重新选择").c_str());
         return;
     }
     const auto& target = current.items[slot];
     // A filtered word consumes the auxiliary key as well. The native IME can
     // treat that last letter as the start of a new syllable even on a text match.
     if (target.native_index == 0 && !core::IsAuxiliaryQuery(raw, profile.scheme) &&
-        !tsf->ConfirmFirst(Wide(target.text))) {
+        !tsf->ConfirmFirst(windows::Utf8ToWide(target.text, true))) {
         tsf->Query(adapter->host_code(), editor);
         RefreshQuery();
-        SetWindowTextW(status, (L"编码  " + Wide(raw) + L"     首选已变化，请重新选择").c_str());
+        SetWindowTextW(status, (L"编码  " + windows::Utf8ToWide(raw, true) + L"     首选已变化，请重新选择").c_str());
         return;
     }
     auto choice = adapter->Click(current.revision, slot);
-    if (choice) CommitText(Wide(choice->text).append(suffix));
+    if (choice) CommitText(windows::Utf8ToWide(choice->text, true).append(suffix));
 }
 
 bool HandlePinyinKey(UINT key) {
@@ -275,7 +262,7 @@ bool HandlePinyinKey(UINT key) {
         ClearComposition();
         return true;
     } else if (key == VK_RETURN) {
-        CommitText(Wide(raw));
+        CommitText(windows::Utf8ToWide(raw, true));
         return true;
     } else if (key == VK_OEM_COMMA || key == VK_OEM_PERIOD) {
         SelectPinyin(0, key == VK_OEM_COMMA ? L"，" : L"。");
@@ -361,7 +348,7 @@ LRESULT CALLBACK EditProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 SetWindowTextW(status, L"候选已变化，未写入，请按当前列表重选");
                 return 0;
             }
-            const auto text = Wide(choice->text);
+            const auto text = windows::Utf8ToWide(choice->text, true);
             auto ctx = ImmGetContext(w);
             if (!ctx) return 0;
             const bool cancelled = ImmNotifyIME(ctx, NI_COMPOSITIONSTR, CPS_CANCEL, 0) != FALSE;

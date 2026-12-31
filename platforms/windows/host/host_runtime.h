@@ -34,6 +34,7 @@ enum class AttachResult {
 
 struct HostConfig {
     std::filesystem::path dll_path;
+    std::filesystem::path data_dir;  // Tray selection directory. Empty for explicit CLI paths.
     std::filesystem::path table_path;
     std::filesystem::path aux_path;
     std::filesystem::path scheme_path;

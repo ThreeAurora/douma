@@ -17,7 +17,7 @@ InputSession::InputSession(std::shared_ptr<const Engine> engine, std::size_t pag
                            bool single_char)
     : engine_(std::move(engine)) {
     if (!engine_) throw std::invalid_argument("InputSession requires an engine");
-    query_.page_size = page_size && page_size <= 64 ? page_size : 9;
+    query_.page_size = NormalizePageSize(page_size);
     query_.single_char_mode = single_char;
 }
 

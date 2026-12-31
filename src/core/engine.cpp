@@ -206,7 +206,7 @@ std::vector<Choice> MergeCandidates(const Snapshot& current, InsertionPlan plan,
             result.push_back({native[i], i});
     }
     // Keep native #1 visible without dropping the overflow from later pages.
-    const auto page = page_size && page_size <= 64 ? page_size : 9;
+    const auto page = NormalizePageSize(page_size);
     if (!native.empty() && page > 1 && result.size() > page) {
         const auto top = std::find_if(result.begin(), result.end(),
                                       [](const Choice& item) { return item.native_index == 0; });

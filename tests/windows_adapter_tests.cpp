@@ -31,7 +31,8 @@ static void TestTableSelection() {
     const fs::path letters = u8"笔画.TSV";
     CHECK(SaveFileBytes(dir / custom, "ab 自定\n"));
     CHECK(SaveFileBytes(dir / letters, "字\tz\n"));
-    CHECK(ScanTables(dir).tables.size() == 3 && ScanTables(dir).auxiliary.size() == 2);
+    const auto files = ScanTables(dir);
+    CHECK(files.tables.size() == 3 && files.auxiliary.size() == 2);
     TableSelection choice{custom, letters};
     CHECK(choice.Save(dir));
     CHECK(fs::exists(SelectionPath(dir)) && !fs::exists(dir / kSelectionFile));
@@ -45,6 +46,7 @@ static void TestTableSelection() {
     choice.table = custom;
     CHECK(choice.Save(dir) && load()->table.size() == 1 && !load()->aux.loaded());
     CHECK(fs::remove(dir / custom));
+    CHECK(TableSelection::Read(dir, files).table == custom);
     CHECK(TableSelection::Read(dir).table.empty());
     CHECK(SaveFileBytes(dir / custom, "broken"));
     CHECK(!choice.Load(dir));

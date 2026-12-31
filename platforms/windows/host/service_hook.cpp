@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include "hook_logic.h"
+#include "win_utf8.h"
 #include "core/aux_table.h"
 #include "core/code_table.h"
 #include "core/engine.h"
@@ -29,6 +30,8 @@ namespace {
 
 using namespace douma::core;
 using namespace douma::windows::host;
+using douma::windows::WideToUtf8;
+using douma::windows::Utf8ToWide;
 
 struct MsvcWstring {
     union {
@@ -91,25 +94,6 @@ std::uint32_t g_loaded_reload_seq = 0;
 std::mutex g_aux_cache_mutex;
 AuxCache g_aux_cache;
 
-std::string WideToUtf8(const wchar_t* data, std::size_t count) {
-    if (!data || !count) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(count),
-                                      nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string out(static_cast<std::size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, data, static_cast<int>(count), out.data(), n, nullptr, nullptr);
-    return out;
-}
-
-std::wstring Utf8ToWide(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-    return out;
-}
-
 std::filesystem::path PathFromUtf8(const char* utf8) {
     if (!utf8 || !*utf8) return {};
     return std::filesystem::path(Utf8ToWide(utf8));
@@ -125,14 +109,14 @@ bool ReadCandidateTextUtf8(const void* cand, std::string& out) {
         const wchar_t* ptr = nullptr;
         std::memcpy(&ptr, base + g_profile->cand_long_ptr_offset, sizeof(ptr));
         if (!ptr) return false;
-        out = WideToUtf8(ptr, long_len);
+        out = WideToUtf8({ptr, long_len});
         return !out.empty();
     }
     std::uint64_t short_len = 0;
     std::memcpy(&short_len, base + g_profile->cand_short_len_offset, sizeof(short_len));
     if (short_len == 0 || short_len > 64) return false;
     const auto* ptr = reinterpret_cast<const wchar_t*>(base + g_profile->cand_short_buf_offset);
-    out = WideToUtf8(ptr, static_cast<std::size_t>(short_len));
+    out = WideToUtf8({ptr, static_cast<std::size_t>(short_len)});
     return !out.empty();
 }
 

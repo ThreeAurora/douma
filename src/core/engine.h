@@ -13,6 +13,10 @@
 
 namespace douma::core {
 
+constexpr std::size_t NormalizePageSize(std::size_t size) {
+    return size && size <= 64 ? size : 9;
+}
+
 struct CandidateItem {
     std::string text;
     std::uint8_t source = 0;  // 0=table, 1=both, 2=native_aux
