@@ -72,13 +72,13 @@
 
 ### P4：治理 Android `DoumaXposedEntry.java` 状态一致性与可测试性
 
-- [ ] 将 `DoumaXposedEntry.java` 中同一次更新产生的候选快照字段（`lastPage`、`lastCode`、`lastEngineFirst`、`lastMode`、`snapshotAt`）封装为不可变对象，通过单一 `volatile` 引用原子发布。
-- [ ] 提取不依赖 Android Framework 的纯 Java 决策类：
+- [x] 将 `DoumaXposedEntry.java` 中同一次更新产生的候选快照字段（`lastPage`、`lastCode`、`lastEngineFirst`、`lastMode`、`snapshotAt`）封装为不可变对象，通过单一 `volatile` 引用原子发布。原生候选栏独立发布不可变快照。
+- [x] 提取不依赖 Android Framework 的纯 Java 决策类：
   - 分段长句选择判定（编码缩短检测与退出条件）；
   - 空格/首项提交覆写判定（时间窗口、原生首选比对、近期点击保护、组码一致性）；
-  - 触摸浮层选词与过期 `revision` 校验。
-- [ ] 补充纯 Java 单元测试覆盖上述状态机边界（点击后编码缩短/不变、延迟执行遇到快照变化、空格窗口过期、连续点击、重入保护）。
-- [ ] **验证门禁**：全部 C++、Python 及 Java 测试通过（若本地无 JDK 则核对语法与 CI 脚本，确保 GitHub Actions 可直接跑通）。
+  - 触摸浮层选词沿用核心的 `revision` 校验，保留延迟点击和空结果回退行为。
+- [x] 补充纯 Java 单元测试覆盖上述状态机边界（点击后编码缩短/不变、延迟执行遇到快照变化、空格窗口过期、连续点击、重入保护、候选清理边界）。
+- [x] **验证门禁**：全部 C++、Python 及 Java 测试通过，Linux CI 独立运行纯 Java 会话测试。
 
 ---
 
