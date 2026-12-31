@@ -229,6 +229,20 @@ void Capacity() {
     choices.pop_back();
     CHECK(!ReorderIndices(choices, 32));
 }
+
+void OneKeyBadgePrefix() {
+    // v1.2.0: one-key short prefix detaches promoted native items for badged phrase insertion.
+    std::vector<Choice> choices{{"三", 2}, {"时", std::nullopt}, {"送", 0}, {"四", 1}};
+    CHECK(DetachOneKeyPrefix(choices, 1, 0, 3, 9) == 2);
+    CHECK(!choices[0].native_index && !choices[1].native_index && !choices[2].native_index);
+    CHECK(choices[3].native_index == 1);
+
+    // Non-one-key, yielded native #1, or full-page prefix must not detach.
+    std::vector<Choice> keep{{"三", 0}, {"时", 1}};
+    CHECK(DetachOneKeyPrefix(keep, 2, 0, 2, 9) == 0 && keep[0].native_index == 0);
+    CHECK(DetachOneKeyPrefix(keep, 1, 1, 2, 9) == 0 && keep[0].native_index == 0);
+    CHECK(DetachOneKeyPrefix(keep, 1, 0, 9, 9) == 0 && keep[0].native_index == 0);
+}
 }  // namespace
 
 int main() {
@@ -237,4 +251,6 @@ int main() {
     Shortcuts();
     NativeClassification();
     Capacity();
+    OneKeyBadgePrefix();
+    return 0;
 }

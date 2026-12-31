@@ -67,4 +67,21 @@ std::optional<NativeOrder> ReorderIndices(const std::vector<core::Choice>& choic
     return order;
 }
 
+std::size_t DetachOneKeyPrefix(std::vector<core::Choice>& choices,
+                               std::size_t raw_len,
+                               std::size_t insert_index,
+                               std::size_t plan_count,
+                               std::size_t page_size) {
+    if (raw_len != 1 || insert_index != 0 || plan_count >= page_size) return 0;
+    const auto limit = std::min(plan_count, choices.size());
+    std::size_t promoted = 0;
+    for (std::size_t i = 0; i < limit; ++i) {
+        if (choices[i].native_index) {
+            choices[i].native_index.reset();
+            ++promoted;
+        }
+    }
+    return promoted;
+}
+
 }  // namespace douma::windows::host

@@ -29,4 +29,12 @@ void LimitInsertions(core::InsertionPlan& plan, std::size_t total);
 std::optional<NativeOrder> ReorderIndices(const std::vector<core::Choice>& choices,
                                           std::size_t read_count);
 
+// For a short one-key prefix, detach promoted native matches so Doubao shows
+// badged phrases first while rotating those host objects to the tail.
+std::size_t DetachOneKeyPrefix(std::vector<core::Choice>& choices,
+                               std::size_t raw_len,
+                               std::size_t insert_index,
+                               std::size_t plan_count,
+                               std::size_t page_size);
+
 }  // namespace douma::windows::host

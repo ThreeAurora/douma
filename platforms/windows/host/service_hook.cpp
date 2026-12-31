@@ -262,15 +262,25 @@ void InjectDoumaCandidates(void* ranked_result) {
     Snapshot snapshot{raw, std::move(native_words)};
     const auto index = ClassifyNative(snapshot, plan.aux_mode, scheme.single_char_code_len);
     void* template_cand = index ? begin[*index] : nullptr;
+    const auto plan_count = plan.items.size();
+    const auto insert_index = plan.insert_index;
     auto choices = MergeCandidates(snapshot, std::move(plan), req.page_size);
 
     // Move matching native objects with their metadata intact, before any insert
-    // can reallocate the host vector. Leave the unread tail completely untouched.
+    // can reallocate the host vector.
     const auto order = ReorderIndices(choices, read_count);
     if (!order) return;
     std::array<void*, kNativeWindow> ordered{};
     for (std::size_t i = 0; i < read_count; ++i) ordered[i] = begin[(*order)[i]];
     if (read_count) std::copy_n(ordered.begin(), read_count, begin);
+
+    // The promoted matches now occupy the first native slots. Keep those
+    // host-owned objects at the end and insert marked phrases in their place.
+    if (const auto promoted = DetachOneKeyPrefix(choices, raw.size(), insert_index,
+                                                 plan_count, req.page_size)) {
+        std::rotate(begin, begin + promoted, begin + native_count);
+    }
+
     std::uint32_t insert_pos = 0;
     std::uint64_t inserted = 0;
     for (const auto& item : choices) {

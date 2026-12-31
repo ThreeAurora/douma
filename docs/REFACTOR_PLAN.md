@@ -1,6 +1,6 @@
-# Douma 重构与行为一致性保障路线（基于 v1.1.0 / `366a3f5`）
+# Douma 重构与行为一致性保障路线（基于 v1.2.0 / `17e71a7`）
 
-本方案由 Gemini 与 Codex（`gpt-6.3-astra`）基于 `v1.1.0`（`366a3f5`）交叉评审收敛而成，目标是**在不改变任何线上输入手感与行为的前提下，清除历史遗留复杂度、减少跨文件跳转、补齐生产核心状态机的自动化测试**。
+本方案由 Gemini 与 Codex（`gpt-6.3-astra`）基于 `v1.1.0`–`v1.2.0` 交叉评审收敛而成，目标是**在不改变任何线上输入手感与行为的前提下，清除历史遗留复杂度、减少跨文件跳转、补齐生产核心状态机的自动化测试**。
 
 ## 核心原则与验收标准
 
@@ -32,15 +32,15 @@
 
 ### P0：建立行为基线与平台核心逻辑测试（先钉死手感再动刀）
 
-- [ ] **扩展 `benchmarks/compose_diff.cpp` 差分基线工具**：
+- [x] **扩展 `benchmarks/compose_diff.cpp` 差分基线工具**：
   - 输出除 `text` / `native_index` 外，补充 `yield_native` 标记；
   - 覆盖 `NativeState::Pending` / `Unavailable`、`NativeKind::Partial` / `Action`、重复同文原生候选、16/17 边界、跨页候选（第 9/10 项）等场景；
   - 使用真实 19 万条码表与辅助码生成重构前黄金基线文件（存放于临时构建目录，不提交大文件入库）。
-- [ ] **提取并测试 Windows 按键状态机纯逻辑**（从 `platforms/windows/host/host_runtime.cpp` 抽出不依赖 Win32 API 的按键决策模块）：
+- [x] **提取并测试 Windows 按键状态机纯逻辑**（从 `platforms/windows/host/host_runtime.cpp` 抽出不依赖 Win32 API 的按键决策模块）：
   - 覆盖：Shift 单击提交原码、Shift 连续按住、Shift+字母组合键重放、Shift 等待期切窗取消、Enter 原码上屏、全拼差分补键与退格、跨输入法首键放行与 `composing_epoch` 校验、合成事件防递归、分号/引号/Tab 快捷键。
-- [ ] **提取并测试 Windows 服务端候选分类与模板选择纯逻辑**（从 `platforms/windows/host/service_hook.cpp` 抽出不依赖豆包内存指针的纯函数）：
-  - 覆盖：3/4 码单字标 `Partial` 与挑选 2 字模板下标、辅助码全部标 `Partial`、32 项读取窗口与 512 上限裁剪、4 码辅助缓存按 `epoch` 隔离。
-- [ ] **验证门禁**：Linux 全套 `ctest` 通过 + `compose_diff` 黄金基线生成 + Windows 交叉编译通过。
+- [x] **提取并测试 Windows 服务端候选分类与模板选择纯逻辑**（从 `platforms/windows/host/service_hook.cpp` 抽出不依赖豆包内存指针的纯函数）：
+  - 覆盖：3/4 码单字标 `Partial` 与挑选 2 字模板下标、辅助码全部标 `Partial`、`v1.2.0` 一简角标重排、32 项读取窗口与 512 上限裁剪、4 码辅助缓存按 `epoch` 隔离。
+- [x] **验证门禁**：Linux 全套 `ctest` 通过 + `compose_diff` 黄金基线生成 + Windows 交叉编译通过。
 
 ### P1：删除未接入生产的死抽象与旧重载接口
 
