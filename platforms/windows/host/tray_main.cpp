@@ -156,7 +156,11 @@ void UpdateTrayTooltip() {
     if (tip.size() >= 128) tip.resize(127);
     std::wcsncpy(g_nid.szTip, tip.c_str(), 127);
     g_nid.szTip[127] = L'\0';
-    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    // Explorer loses its notification icons on restart. The next status poll
+    // retries registration if the taskbar is still being rebuilt.
+    if (!Shell_NotifyIconW(NIM_MODIFY, &g_nid)) {
+        Shell_NotifyIconW(NIM_ADD, &g_nid);
+    }
 }
 
 void PollAttach() {
