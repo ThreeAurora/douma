@@ -125,11 +125,12 @@ if(DOUMA_WINDOWS_ADAPTER OR (BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT
             endif()
             add_executable(Douma WIN32
                 platforms/windows/host/tray_main.cpp
+                platforms/windows/host/auto_start.cpp
                 platforms/windows/host/profile_dialog.cpp
                 platforms/windows/host/host_runtime.cpp
                 "${DOUMA_TRAY_RES_INPUT}")
             target_include_directories(Douma PRIVATE platforms/windows/host)
-            target_link_libraries(Douma PRIVATE douma::windows_host user32 kernel32 shell32 advapi32 imm32 comctl32 gdi32 dwmapi)
+            target_link_libraries(Douma PRIVATE douma::windows_host user32 kernel32 shell32 advapi32 imm32 comctl32 gdi32 dwmapi ole32 oleaut32)
             if(NOT MSVC)
                 target_link_options(Douma PRIVATE -static -static-libgcc -static-libstdc++ -municode -Wl,--subsystem,windows)
             endif()

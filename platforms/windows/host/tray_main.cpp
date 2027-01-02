@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include "auto_start.h"
 #include "host_runtime.h"
 #include "app_icon.h"
 #include "table_selection.h"
@@ -13,6 +14,7 @@
 void ShowHelpDialog(const std::filesystem::path&, douma::windows::host::HostRuntime&);
 void ShowProfileDialog(const std::filesystem::path&, douma::windows::host::HostRuntime&);
 
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -45,6 +47,7 @@ constexpr wchar_t kTaskName[] = L"DoumaAutoStart";
 constexpr wchar_t kMutexName[] = L"Local\\DoumaSingleInstance_v1";
 
 HostRuntime g_runtime;
+std::atomic<bool> g_checking_auto_start{false};
 NOTIFYICONDATAW g_nid{};
 std::filesystem::path g_runtime_dir;
 std::filesystem::path g_data_dir;
@@ -132,22 +135,26 @@ void RemoveLegacyRunKey() {
     }
 }
 
-bool IsAutoStartEnabled() {
-    return RunSchtasks(std::wstring(L"/Query /TN \"") + kTaskName + L"\"");
+void CALLBACK RepairAutoStart(PTP_CALLBACK_INSTANCE, void*) {
+    CheckAutoStart(kTaskName, true);
+    g_checking_auto_start = false;
 }
 
-void SetAutoStart(bool enable) {
-    RemoveLegacyRunKey();
+bool SetAutoStart(bool enable) {
+    std::wstring args;
     if (enable) {
         wchar_t exe[MAX_PATH]{};
         const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (!n || n >= MAX_PATH) return false;
         std::wstring tr = L"\\\"" + std::wstring(exe, n) + L"\\\"";
-        std::wstring args = std::wstring(L"/Create /F /SC ONLOGON /RL HIGHEST /TN \"") +
-                            kTaskName + L"\" /TR \"" + tr + L"\"";
-        RunSchtasks(args);
+        args = std::wstring(L"/Create /F /SC ONLOGON /RL HIGHEST /TN \"") +
+               kTaskName + L"\" /TR \"" + tr + L"\"";
     } else {
-        RunSchtasks(std::wstring(L"/Delete /F /TN \"") + kTaskName + L"\"");
+        args = std::wstring(L"/Delete /F /TN \"") + kTaskName + L"\"";
     }
+    const bool ok = RunSchtasks(args);
+    if (ok || !enable) RemoveLegacyRunKey();
+    return ok;
 }
 
 void UpdateTrayTooltip() {
@@ -204,8 +211,13 @@ void ShowTrayMenu(HWND hwnd) {
                 kCmdToggleSingleChar, L"仅挂接单字");
     AppendMenuW(menu, MF_STRING | (g_runtime.FullPinyinBridge() ? MF_CHECKED : 0),
                 kCmdToggleFullPinyin, L"全拼简句模式（豆包需切全拼）");
-    AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
-                kCmdToggleAutoStart, L"开机自启动");
+    const auto auto_start = g_checking_auto_start ? AutoStartState::Unavailable
+                                                  : CheckAutoStart(kTaskName, false);
+    UINT flags = MF_STRING;
+    if (auto_start == AutoStartState::Current) flags |= MF_CHECKED;
+    if (auto_start == AutoStartState::Unavailable) flags |= MF_GRAYED;
+    AppendMenuW(menu, flags, kCmdToggleAutoStart,
+                auto_start == AutoStartState::Other ? L"开机自启动（其他版本）" : L"开机自启动");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdSettings, L"方案设置…");
     AppendMenuW(menu, MF_STRING, kCmdOpenDataDir, L"打开码表目录");
@@ -257,9 +269,14 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                     WriteRegDword(L"FullPinyinBridge", next ? 1u : 0u);
                     break;
                 }
-                case kCmdToggleAutoStart:
-                    SetAutoStart(!IsAutoStartEnabled());
+                case kCmdToggleAutoStart: {
+                    const auto state = CheckAutoStart(kTaskName, false);
+                    if (state == AutoStartState::Unavailable || !SetAutoStart(state != AutoStartState::Current)) {
+                        MessageBoxW(hwnd, L"无法更改开机自启动，请检查 Windows 任务计划程序。",
+                                    L"豆码", MB_OK | MB_ICONWARNING);
+                    }
                     break;
+                }
                 case kCmdHelp:
                     ShowHelpDialog(g_data_dir, g_runtime);
                     break;
@@ -380,6 +397,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int) {
     g_runtime.StartInputHooks(hwnd);
     PollAttach();
     SetTimer(hwnd, kWatchdogTimer, 1500, nullptr);
+
+    // Run once after input is ready. The watchdog and keyboard callbacks never query tasks.
+    if (!arg_autostart) {
+        g_checking_auto_start = true;
+        if (!TrySubmitThreadpoolCallback(RepairAutoStart, nullptr, nullptr)) {
+            g_checking_auto_start = false;
+        }
+    }
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
