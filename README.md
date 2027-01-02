@@ -10,11 +10,11 @@
 
 ## 下载与安装
 
-[豆码 v1.3.1 正式版](https://github.com/ThreeAurora/douma/releases/tag/v1.3.1) 支持下列豆包输入法版本。下载前请核对版本号。
+[豆码 v1.3.2 正式版](https://github.com/ThreeAurora/douma/releases/tag/v1.3.2) 支持下列豆包输入法版本。下载前请核对版本号。
 
 | 设备 | 豆包输入法 | 安装方式 |
 |---|---|---|
-| Windows x64 电脑 | 1.2.2.16、1.2.0.15 | 已安装豆包时，下载 [Douma.exe](https://github.com/ThreeAurora/douma/releases/download/v1.3.1/Douma.exe)，以管理员身份运行。整合安装包自带豆包 1.2.0.15。 |
+| Windows x64 电脑 | 1.2.2.16、1.2.0.15 | 已安装豆包时，下载 [Douma.exe](https://github.com/ThreeAurora/douma/releases/download/v1.3.2/Douma.exe)，以管理员身份运行。整合安装包自带豆包 1.2.0.15。 |
 | Android ARM64 手机 | 1.5.10 | 安装 `Douma-android-arm64.apk`，需要 LSPosed 或 NPatch 等模块环境。 |
 
 **电脑上试打**　退出旧版豆码，启动新版后切到豆包中文。输入 `jde` 按空格打出“简单鹤”，输入 `github` 后按回车或轻按 Shift，直接打出英文 `github`。[常驻版用法](docs/guide.md#windows-x64) · [实测记录](docs/official.md#windows-12216-常驻版)
@@ -23,8 +23,9 @@
 
 在 `custom_entries.txt` 里加一行 `msd 马上到`。保存后在电脑的“方案设置”里点“刷新”，在聊天框输入 `msd`，就能从候选栏里选出“马上到”。[添加自定义词条](docs/guide.md#添加自定义词条) · [示例码表](examples/profile/)
 
-## v1.3.1 常用功能
+## v1.3.2 常用功能
 
+- **Windows 小窗和全屏游戏**　修复部分聊天框里豆包原生候选正常显示、简单鹤候选却消失的问题。
 - **Windows 托盘图标**　资源管理器重启后，运行中的豆码会自动补回图标。手动退出后，豆码会保持关闭。
 - **Windows 一简角标**　使用默认简单鹤方案时，输入 `s`，前三项“三、时、送”都带有和 `p` 一样的角标。
 - **Windows 方案设置**　右键豆码图标，打开码表目录，放入 `.txt` 码表或 `.tsv` 辅助码。在“方案设置”里点“刷新”，两项分别选择，选中立即保存。[管理方案](docs/guide.md#方案与个人词库)

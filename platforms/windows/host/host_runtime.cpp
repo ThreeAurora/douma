@@ -431,19 +431,18 @@ bool HostRuntime::IsForegroundChineseIme() {
     HWND ime_wnd = ImmGetDefaultIMEWnd(target);
     if (!ime_wnd) return true;  // Uncertain (e.g. sandboxed TSF) -> don't force English
 
-    DWORD_PTR open_status = 1;
-    if (SendMessageTimeoutW(ime_wnd, WM_IME_CONTROL, kImcGetOpenStatus, 0,
-                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, &open_status) &&
-        open_status == 0) {
-        return false;
+    // TSF clients can report open without native conversion (Doubao popup)
+    // or native conversion while closed (game chat). Either lets us track the
+    // first letter. Remapping still requires Doubao to confirm this composition.
+    DWORD_PTR open_status = 0;
+    if (!SendMessageTimeoutW(ime_wnd, WM_IME_CONTROL, kImcGetOpenStatus, 0,
+                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, &open_status) || open_status) {
+        return true;
     }
-    DWORD_PTR conv_mode = IME_CMODE_NATIVE;
-    if (SendMessageTimeoutW(ime_wnd, WM_IME_CONTROL, kImcGetConversionMode, 0,
-                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, &conv_mode) &&
-        (conv_mode & IME_CMODE_NATIVE) == 0) {
-        return false;
-    }
-    return true;
+    DWORD_PTR conv_mode = 0;
+    return SendMessageTimeoutW(ime_wnd, WM_IME_CONTROL, kImcGetConversionMode, 0,
+                               SMTO_ABORTIFHUNG | SMTO_BLOCK, 25, &conv_mode) &&
+           (conv_mode & IME_CMODE_NATIVE) != 0;
 }
 
 void HostRuntime::NotifyFlush() {
